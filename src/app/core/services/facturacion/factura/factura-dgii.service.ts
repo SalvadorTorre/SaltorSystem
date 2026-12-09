@@ -321,6 +321,27 @@ export class FacturaDgiiService {
     return Array.isArray(data) ? data[0] : data;
   }
 
+  /**
+   * Marca como ACEPTADA una factura que la DGII si acepto pero que en el
+   * sistema quedo rechazada, con error o sin enviar. Guarda quien, cuando,
+   * el motivo y el estado anterior (RPC marcar_factura_aceptada_manual).
+   */
+  async marcarAceptadaManual(codigo: string, motivo: string): Promise<any> {
+    const { data, error } = await this.db.rpc('marcar_factura_aceptada_manual', {
+      p_codfact: String(codigo || '').trim(),
+      p_motivo: String(motivo || '').trim(),
+      p_usuario: String(localStorage.getItem('idusuario') || localStorage.getItem('usuario') || '').trim() || null,
+    });
+    if (error) {
+      const msg = String(error?.message || '');
+      if (/could not find the function|PGRST202/i.test(msg) || error?.code === 'PGRST202') {
+        throw new Error('Falta ejecutar la migración supabase/migrations/20261201110000_factura_marcar_aceptada_manual.sql.');
+      }
+      throw error;
+    }
+    return data;
+  }
+
   private sucursalActiva(): number {
     const sucursal = this.storageJson(localStorage.getItem('sucursal'));
     return Number(
@@ -662,6 +683,37 @@ export class FacturaDgiiService {
       root?.mensaje,
       mensajes.join(' | '),
     );
+
+    // El servidor de envio responde "success" aunque la DGII no haya recibido
+    // nada (ej. "read ECONNRESET" al enviar el RFCE): en ese caso la factura
+    // queda como NO ENVIADA, para reenviarla, y nunca como aceptada.
+    const fallaEnvio = pick(
+      responseRfce?.error,
+      responseXml?.error,
+      responseXml?.notSent,
+    );
+    const sinEstadoDgii = !pick(nested?.rfceEstado, nested?.ecfEstado, dgii?.estado, nested?.estado_dgii);
+    if (fallaEnvio && sinEstadoDgii) {
+      const detalle = [responseRfce?.error, responseXml?.error, responseXml?.notSent]
+        .map((v) => String(v ?? '').trim())
+        .filter((v, i, arr) => v && arr.indexOf(v) === i)
+        .join(' | ');
+      return {
+        ...nested,
+        estado_dgii: 'NO ENVIADO',
+        estado_envio_dgii: 'ERROR',
+        codseguridad: pick(nested?.codigoSeguridadeCF, nested?.codigoSeguridad, rfce?.codigoSeguridad, ecf?.codigoSeguridad),
+        qr_link: pick(nested?.link_original, rfce?.link_original, ecf?.qrUrl),
+        fec_firma: pick(nested?.fechaHoraFirmaRFCE, rfce?.fechaHoraFirma, ecf?.fechaHoraFirma),
+        ecf: nested?.ecf ?? xmls?.ecf ?? null,
+        rfce: nested?.rfce ?? xmls?.rfce ?? null,
+        dgii_response_json: nested,
+        dgii_mensajes: [`No enviado a la DGII: ${detalle}`, ...mensajes],
+        dgii_error_message: `No enviado a la DGII (error de conexión): ${detalle}. Reenvíe la factura.`,
+        dgii_track_id: null,
+        dgii_codigo: null,
+      };
+    }
 
     return {
       ...nested,

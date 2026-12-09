@@ -1,0 +1,138 @@
+<section class="logistica">
+  <div class="lg-header">
+    <div class="lg-header__icon"><i class="bi bi-truck"></i></div>
+    <div>
+      <h4 class="mb-0">Logística</h4>
+      <small>Órdenes de compra con transporte Logística: asignación de chofer, retiro en el suplidor y entrega.</small>
+    </div>
+  </div>
+
+  <!-- Resumen por estado -->
+  <div class="lg-resumen">
+    <button type="button" class="lg-tarjeta lg-tarjeta--pendiente" [class.activa]="filtroEstado === 'PENDIENTE'" (click)="filtrarPorEstado('PENDIENTE')">
+      <i class="bi bi-hourglass-split"></i>
+      <div><span>Pendientes</span><b>{{ contar('PENDIENTE') }}</b></div>
+    </button>
+    <button type="button" class="lg-tarjeta lg-tarjeta--asignada" [class.activa]="filtroEstado === 'ASIGNADA'" (click)="filtrarPorEstado('ASIGNADA')">
+      <i class="bi bi-person-check"></i>
+      <div><span>Asignadas</span><b>{{ contar('ASIGNADA') }}</b></div>
+    </button>
+    <button type="button" class="lg-tarjeta lg-tarjeta--retirada" [class.activa]="filtroEstado === 'RETIRADA'" (click)="filtrarPorEstado('RETIRADA')">
+      <i class="bi bi-box-seam"></i>
+      <div><span>Retiradas</span><b>{{ contar('RETIRADA') }}</b></div>
+    </button>
+    <button type="button" class="lg-tarjeta lg-tarjeta--entregada" [class.activa]="filtroEstado === 'ENTREGADA'" (click)="filtrarPorEstado('ENTREGADA')">
+      <i class="bi bi-check2-all"></i>
+      <div><span>Entregadas</span><b>{{ contar('ENTREGADA') }}</b></div>
+    </button>
+  </div>
+
+  <!-- Filtros -->
+  <div class="lg-card lg-filtros" (keydown.enter)="consultar()">
+    <div>
+      <label class="form-label">Estado</label>
+      <select class="form-select" [(ngModel)]="filtroEstado" (ngModelChange)="consultar()">
+        <option *ngFor="let e of estados" [value]="e.valor">{{ e.texto }}</option>
+      </select>
+    </div>
+    <div>
+      <label class="form-label">Desde</label>
+      <input type="date" class="form-control" [(ngModel)]="filtroDesde" [disabled]="!usaFechas" />
+    </div>
+    <div>
+      <label class="form-label">Hasta</label>
+      <input type="date" class="form-control" [(ngModel)]="filtroHasta" [disabled]="!usaFechas" />
+    </div>
+    <div>
+      <label class="form-label">Buscar</label>
+      <input class="form-control" [(ngModel)]="filtroTexto" placeholder="Orden, suplidor, RNC o chofer" />
+    </div>
+    <div class="d-flex align-items-end">
+      <button type="button" class="btn btn-primary w-100" (click)="consultar()" [disabled]="cargando">
+        <i class="bi" [class.bi-search]="!cargando" [class.bi-arrow-clockwise]="cargando"></i> Consultar
+      </button>
+    </div>
+  </div>
+  <small class="text-muted px-1" *ngIf="!usaFechas">Las órdenes abiertas se muestran sin importar la fecha.</small>
+
+  <!-- Listado -->
+  <div class="lg-card p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 lg-tabla">
+        <thead>
+          <tr>
+            <th>Orden</th>
+            <th>Fecha</th>
+            <th>Destino</th>
+            <th>Suplidor</th>
+            <th class="text-end">Valor</th>
+            <th>Chofer</th>
+            <th class="text-center">Estado</th>
+            <th>Último movimiento</th>
+            <th class="text-end">Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngIf="cargando">
+            <td colspan="9" class="text-center text-muted py-4">Cargando…</td>
+          </tr>
+          <tr *ngIf="!cargando && !ordenes.length">
+            <td colspan="9" class="text-center text-muted py-4">No hay órdenes con transporte Logística para este filtro.</td>
+          </tr>
+          <ng-container *ngIf="!cargando">
+            <tr *ngFor="let o of ordenes">
+              <td class="fw-semibold">{{ o.codorden }}</td>
+              <td>{{ formatearFecha(o.fecorden) }}</td>
+              <td>
+                {{ nombreEmpresa(o.codempresa) }}
+                <small class="text-muted d-block">{{ nombreSucursal(o.codsucursal) }}</small>
+              </td>
+              <td>
+                {{ o.nomsuplidor }}
+                <small class="text-muted d-block">{{ o.rncsuplidor }}</small>
+              </td>
+              <td class="text-end">{{ o.valorden | currency:'DOP':'symbol':'1.2-2' }}</td>
+              <td>
+                <span *ngIf="o.nomchofer"><i class="bi bi-person me-1"></i>{{ o.nomchofer }}</span>
+                <span *ngIf="!o.nomchofer" class="text-muted">Sin asignar</span>
+              </td>
+              <td class="text-center"><span [class]="estadoClase(o.estado)">{{ estadoTexto(o.estado) }}</span></td>
+              <td class="lg-ultimo">
+                <ng-container *ngIf="o.updated_at; else sinMov">
+                  <small class="text-muted d-block">{{ formatearFechaHora(o.updated_at) }} · {{ o.updated_por }}</small>
+                  <span *ngIf="o.ultima_nota">{{ o.ultima_nota }}</span>
+                </ng-container>
+                <ng-template #sinMov><small class="text-muted">—</small></ng-template>
+              </td>
+              <td class="text-end text-nowrap">
+                <button type="button" class="btn btn-sm btn-outline-primary me-1"
+                  *ngIf="puede(o, 'ASIGNAR')" [disabled]="!!procesando"
+                  (click)="movimiento(o, 'ASIGNAR')" [title]="o.codchofer ? 'Reasignar chofer' : 'Asignar chofer'">
+                  <i class="bi bi-person-plus"></i>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-warning me-1"
+                  *ngIf="puede(o, 'RETIRAR')" [disabled]="!!procesando"
+                  (click)="movimiento(o, 'RETIRAR')" title="Retiró en el suplidor">
+                  <i class="bi bi-box-arrow-up"></i>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-success me-1"
+                  *ngIf="puede(o, 'ENTREGAR')" [disabled]="!!procesando"
+                  (click)="movimiento(o, 'ENTREGAR')" title="Entregó">
+                  <i class="bi bi-check2-all"></i>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary me-1"
+                  [disabled]="!!procesando" (click)="movimiento(o, 'NOTA')" title="Agregar nota">
+                  <i class="bi bi-chat-left-text"></i>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-dark"
+                  (click)="verHistorial(o)" title="Historial y productos">
+                  <i class="bi bi-clock-history"></i>
+                </button>
+              </td>
+            </tr>
+          </ng-container>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

@@ -46,6 +46,48 @@ export class PrivateNavbarComponent implements OnInit {
     void this.plataforma.esDueno(true).then((v) => (this.esDuenoPlataforma = v));
   }
 
+  /** Empresa y sucursal de la sesion (se leen de la sesion guardada). */
+  private cacheSesion = { empresaRaw: '', sucursalRaw: '', empresa: '', sucursal: '' };
+
+  private actualizarSesion(): void {
+    const empresaRaw = localStorage.getItem('empresa') || '';
+    const sucursalRaw = localStorage.getItem('sucursal') || '';
+    const nombreEmpresaRaw = localStorage.getItem('nombre_empresa') || '';
+    const idSucursal = localStorage.getItem('idSucursal') || '';
+    const clave = `${empresaRaw}|${nombreEmpresaRaw}`;
+    const claveSuc = `${sucursalRaw}|${idSucursal}`;
+    if (clave === this.cacheSesion.empresaRaw && claveSuc === this.cacheSesion.sucursalRaw) return;
+    const leer = (raw: string) => {
+      try {
+        let v = raw ? JSON.parse(raw) : null;
+        if (Array.isArray(v)) v = v[0];
+        return v;
+      } catch {
+        return raw;
+      }
+    };
+    const emp = leer(empresaRaw);
+    const suc = leer(sucursalRaw);
+    const empresa = String(
+      (typeof emp === 'string' ? emp : emp?.nom_empre || emp?.descripcion) || nombreEmpresaRaw || '',
+    ).trim();
+    const sucursal = String(
+      (typeof suc === 'string' ? suc : suc?.nom_sucursal || suc?.descripcion || suc?.nombre) ||
+        (idSucursal ? `Sucursal ${idSucursal}` : ''),
+    ).trim();
+    this.cacheSesion = { empresaRaw: clave, sucursalRaw: claveSuc, empresa, sucursal };
+  }
+
+  get nombreEmpresaSesion(): string {
+    this.actualizarSesion();
+    return this.cacheSesion.empresa === '[object Object]' ? '' : this.cacheSesion.empresa;
+  }
+
+  get nombreSucursalSesion(): string {
+    this.actualizarSesion();
+    return this.cacheSesion.sucursal === '[object Object]' ? '' : this.cacheSesion.sucursal;
+  }
+
   emitProfile(): void {
     this.profileRequested.emit();
   }

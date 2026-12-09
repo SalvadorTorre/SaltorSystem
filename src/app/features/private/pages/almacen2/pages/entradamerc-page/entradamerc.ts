@@ -7,12 +7,13 @@ import { ServicioInventario } from 'src/app/core/services/mantenimientos/inventa
 import { ServicioProducto } from 'src/app/core/services/mantenimientos/producto/producto.service';
 import { ServicioEntradamerc } from 'src/app/core/services/almacen/entradamerc/entradamerc.service';
 import { ServiciodetEntradamerc } from 'src/app/core/services/almacen/detentradamerc/detentradamerc.service';
-import { forkJoin, debounceTime, distinctUntilChanged } from 'rxjs';
+import { forkJoin, debounceTime, distinctUntilChanged, firstValueFrom } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { PrintingService } from 'src/app/core/services/utils/printing.service';
 import { ServicioUsuario } from 'src/app/core/services/mantenimientos/usuario/usuario.service';
 import { ServicioRnc } from 'src/app/core/services/mantenimientos/rnc/rnc.service';
+import { ServicioOrdenCompra } from 'src/app/core/services/compras/orden-compra.service';
 import Swal from 'sweetalert2';
 declare var $: any;
 
@@ -120,6 +121,8 @@ export class EntradaMercComponent implements OnInit, AfterViewInit {
   archivoPdfEntrada: File | null = null;
   nombrePdfEntrada: string = '';
   entradaEditandoCodigo: string | null = null;
+  /** Orden de compra validada en el campo "Orden Compra" (para ver sus productos). */
+  ordenCompraCargada: string | null = null;
 
   constructor(
     private fb: FormBuilder,
@@ -131,7 +134,8 @@ export class EntradaMercComponent implements OnInit, AfterViewInit {
     private servicioDetEntrada: ServiciodetEntradamerc,
     private printing: PrintingService,
     private servicioUsuario: ServicioUsuario,
-    private servicioRnc: ServicioRnc
+    private servicioRnc: ServicioRnc,
+    private servicioOrdenCompra: ServicioOrdenCompra
   ) {
     this.entradaForm = this.fb.group({
       me_codEntr: [{value: '', disabled: true}, Validators.required],
@@ -443,7 +447,9 @@ export class EntradaMercComponent implements OnInit, AfterViewInit {
     }
   }
 
-guardarEntrada() {
+async guardarEntrada() {
+  // La orden de compra indicada no puede estar anulada ni recibida en otra entrada.
+  if (!(await this.verificarOrdenCompra(true))) return;
 
   /* =====================================================
      1ï¸âƒ£ VALIDACIONES BÃSICAS
@@ -644,6 +650,251 @@ guardarEntrada() {
     const input = event.target as HTMLInputElement | null;
     if (!input) return;
     setTimeout(() => input.select(), 0);
+  }
+
+  /** El boton de productos solo aplica a la orden validada que sigue escrita en el campo. */
+  get puedeVerProductosOrden(): boolean {
+    const actual = String(this.entradaForm.get('me_ordencomp')?.value || '').trim().toUpperCase();
+    return !!this.ordenCompraCargada && actual === this.ordenCompraCargada;
+  }
+
+  /**
+   * Muestra los productos de la orden de compra (pedido, recibido y pendiente)
+   * para seleccionarlos y agregarlos a la entrada.
+   */
+  async verProductosOrdenCompra(): Promise<void> {
+    if (!this.puedeVerProductosOrden && !(await this.verificarOrdenCompra(true))) return;
+    const codigo = this.ordenCompraCargada;
+    if (!codigo) return;
+
+    let lineas: any[] = [];
+    try {
+      const [datos, recepcion] = await Promise.all([
+        firstValueFrom(this.servicioOrdenCompra.obtener(codigo)),
+        this.servicioOrdenCompra.recepcion(codigo).catch(() => null),
+      ]);
+      const recibidoPorLinea = new Map<number, number>();
+      for (const r of recepcion?.lineas || []) recibidoPorLinea.set(Number(r.linea), Number(r.recibido) || 0);
+      lineas = (datos?.detalles || []).map((d: any) => {
+        const cantidad = Number(d.cantidad) || 0;
+        const recibido = recibidoPorLinea.get(Number(d.linea)) || 0;
+        return {
+          codigo: String(d.codproducto || '').trim(),
+          descripcion: String(d.descripcion || '').trim(),
+          cantidad,
+          recibido,
+          pendiente: Math.max(Math.round((cantidad - recibido) * 100) / 100, 0),
+          costo: Number(d.costo) || 0,
+        };
+      });
+    } catch (error: any) {
+      Swal.fire('Error', String(error?.message || 'No se pudieron cargar los productos de la orden.'), 'error');
+      return;
+    }
+    if (!lineas.length) {
+      Swal.fire('Sin productos', `La orden ${codigo} no tiene productos.`, 'info');
+      return;
+    }
+
+    const esc = (v: any) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const num = (v: number) => new Intl.NumberFormat('es-DO', { maximumFractionDigits: 2 }).format(v);
+    const filas = lineas
+      .map((l, i) => {
+        const sinCodigo = !l.codigo;
+        const completo = l.pendiente <= 0;
+        const marcar = !sinCodigo && !completo;
+        return `<tr class="${sinCodigo || completo ? 'text-muted' : ''}">
+          <td class="text-center"><input type="checkbox" class="form-check-input oc-sel" data-i="${i}" ${marcar ? 'checked' : ''} ${sinCodigo ? 'disabled' : ''}></td>
+          <td>${esc(l.codigo) || '<i>Sin código</i>'}</td>
+          <td>${esc(l.descripcion)}</td>
+          <td class="text-end">${num(l.cantidad)}</td>
+          <td class="text-end">${num(l.recibido)}</td>
+          <td class="text-end fw-bold">${num(l.pendiente)}</td>
+          <td><input type="number" min="0" step="0.01" class="form-control form-control-sm text-end oc-cant" data-i="${i}" value="${l.pendiente}" ${sinCodigo ? 'disabled' : ''}></td>
+          <td><input type="number" min="0" step="0.01" class="form-control form-control-sm text-end oc-costo" data-i="${i}" value="${l.costo}" ${sinCodigo ? 'disabled' : ''}></td>
+        </tr>`;
+      })
+      .join('');
+
+    const r = await Swal.fire({
+      title: `Productos de la orden ${esc(codigo)}`,
+      width: 1000,
+      html: `
+        <div class="text-start small">
+          <div class="mb-2 text-muted">Marque los productos que llegaron en esta entrada y ajuste la cantidad recibida.
+            Los productos sin código no se pueden agregar.</div>
+          <div class="table-responsive" style="max-height:420px;overflow:auto">
+            <table class="table table-sm table-bordered align-middle mb-0">
+              <thead class="table-light" style="position:sticky;top:0">
+                <tr>
+                  <th class="text-center"><input type="checkbox" class="form-check-input" id="ocSelTodos"></th>
+                  <th>Código</th><th>Descripción</th>
+                  <th class="text-end">Pedido</th><th class="text-end">Recibido</th><th class="text-end">Pendiente</th>
+                  <th style="width:110px">Cant. a recibir</th><th style="width:110px">Costo</th>
+                </tr>
+              </thead>
+              <tbody>${filas}</tbody>
+            </table>
+          </div>
+        </div>`,
+      showCancelButton: true,
+      confirmButtonText: 'Agregar a la entrada',
+      cancelButtonText: 'Cancelar',
+      reverseButtons: true,
+      didOpen: () => {
+        const popup = Swal.getPopup();
+        const todos = popup?.querySelector('#ocSelTodos') as HTMLInputElement | null;
+        todos?.addEventListener('change', () => {
+          popup?.querySelectorAll<HTMLInputElement>('.oc-sel:not(:disabled)').forEach((c) => (c.checked = todos.checked));
+        });
+        // Al escribir una cantidad se marca la fila.
+        popup?.querySelectorAll<HTMLInputElement>('.oc-cant').forEach((inp) =>
+          inp.addEventListener('input', () => {
+            const sel = popup.querySelector<HTMLInputElement>(`.oc-sel[data-i="${inp.dataset['i']}"]`);
+            if (sel && !sel.disabled) sel.checked = Number(inp.value) > 0;
+          }),
+        );
+      },
+      preConfirm: () => {
+        const popup = Swal.getPopup();
+        const elegidos: { i: number; cantidad: number; costo: number }[] = [];
+        popup?.querySelectorAll<HTMLInputElement>('.oc-sel:checked').forEach((c) => {
+          const i = Number(c.dataset['i']);
+          const cantidad = Number((popup.querySelector(`.oc-cant[data-i="${i}"]`) as HTMLInputElement)?.value) || 0;
+          const costo = Number((popup.querySelector(`.oc-costo[data-i="${i}"]`) as HTMLInputElement)?.value) || 0;
+          elegidos.push({ i, cantidad, costo });
+        });
+        if (!elegidos.length) {
+          Swal.showValidationMessage('Seleccione al menos un producto.');
+          return false;
+        }
+        if (elegidos.some((e) => e.cantidad <= 0)) {
+          Swal.showValidationMessage('La cantidad a recibir debe ser mayor que 0.');
+          return false;
+        }
+        return elegidos;
+      },
+    });
+    if (!r.isConfirmed || !Array.isArray(r.value)) return;
+
+    // Unidad del producto desde el catalogo (si existe).
+    const elegidos = r.value as { i: number; cantidad: number; costo: number }[];
+    const unidades = new Map<string, string>();
+    await Promise.all(
+      elegidos.map(async (e) => {
+        const cod = lineas[e.i].codigo;
+        try {
+          const resp: any = await firstValueFrom(this.servicioProducto.buscarProductosPorCodigo(cod));
+          const p = Array.isArray(resp?.data) ? resp.data[0] : resp?.data;
+          unidades.set(cod, String(p?.in_unidad ?? '').trim());
+        } catch {
+          unidades.set(cod, '');
+        }
+      }),
+    );
+
+    for (const e of elegidos) {
+      const l = lineas[e.i];
+      const detalle: DetEntradaMerc = {
+        de_codEntr: this.entradaForm.get('me_codEntr')?.value,
+        de_codMerc: l.codigo,
+        de_desMerc: l.descripcion,
+        de_canEntr: e.cantidad,
+        de_preMerc: e.costo,
+        de_valEntr: Math.round(e.cantidad * e.costo * 100) / 100,
+        de_unidad: unidades.get(l.codigo) || '',
+      };
+      const idx = this.detalles.findIndex((d) => String(d.de_codMerc || '').trim() === l.codigo);
+      if (idx >= 0) {
+        const existente = this.detalles[idx];
+        const cantidad = Number(existente.de_canEntr || 0) + e.cantidad;
+        const valor = Number(existente.de_valEntr || 0) + Number(detalle.de_valEntr || 0);
+        this.detalles.splice(idx, 1);
+        this.detalles.unshift({
+          ...existente,
+          de_canEntr: cantidad,
+          de_preMerc: cantidad > 0 ? valor / cantidad : e.costo,
+          de_valEntr: valor,
+        });
+      } else {
+        this.detalles.unshift(detalle);
+      }
+    }
+    this.Toast.fire({ title: `${elegidos.length} producto(s) agregados de la orden ${codigo}`, icon: 'success' });
+  }
+
+  /** Enter en "Orden Compra": valida la orden y pasa al siguiente campo. */
+  async onEnterOrdenCompra(event: Event): Promise<void> {
+    event.preventDefault();
+    const ok = await this.verificarOrdenCompra(true);
+    if (ok) this.focusNextFrom(event.target as HTMLElement);
+  }
+
+  /**
+   * Verifica la orden de compra escrita en la entrada. Al guardar la entrada,
+   * la base de datos recalcula la orden: Recibida parcial o Recibida (completa).
+   * Devuelve false si la orden esta anulada o ya fue recibida completa.
+   */
+  async verificarOrdenCompra(mostrarAvisos: boolean): Promise<boolean> {
+    const control = this.entradaForm.get('me_ordencomp');
+    const codigo = String(control?.value || '').trim().toUpperCase();
+    this.ordenCompraCargada = null;
+    if (!codigo) return true;
+    if (control && control.value !== codigo) control.setValue(codigo, { emitEvent: false });
+
+    let resultado: any = null;
+    try {
+      resultado = await firstValueFrom(this.servicioOrdenCompra.obtener(codigo));
+    } catch {
+      return true; // Sin acceso a ordenes de compra: se guarda como referencia.
+    }
+    const orden: any = resultado?.orden;
+    if (!orden) {
+      if (mostrarAvisos) {
+        this.Toast.fire({
+          title: `No existe la orden de compra ${codigo}`,
+          text: 'Se guardará solo como referencia.',
+          icon: 'info',
+        });
+      }
+      return true;
+    }
+
+    const status = String(orden.status || '').toUpperCase();
+    if (status === 'A') {
+      if (mostrarAvisos) await Swal.fire('Orden anulada', `La orden de compra ${codigo} está anulada.`, 'warning');
+      return false;
+    }
+    // Una orden puede recibirse en varias entradas (partidas): solo se bloquea
+    // cuando ya se recibio completa. Al editar una entrada existente se permite.
+    if (status === 'R' && !this.entradaEditandoCodigo) {
+      if (mostrarAvisos) await Swal.fire(
+        'Orden ya recibida',
+        `La orden de compra ${codigo} ya fue recibida completa.`,
+        'warning',
+      );
+      return false;
+    }
+    if (status === 'E' && mostrarAvisos) {
+      this.Toast.fire({
+        title: `Orden ${codigo} recibida parcialmente`,
+        text: 'Esta entrada se sumará a lo ya recibido.',
+        icon: 'info',
+      });
+    }
+
+    this.ordenCompraCargada = codigo;
+
+    // Sin suplidor escrito: se toma el de la orden.
+    const nombre = String(this.entradaForm.get('me_nomSupl')?.value || '').trim();
+    if (!nombre && orden.nomsuplidor) {
+      this.entradaForm.patchValue({
+        me_nomSupl: String(orden.nomsuplidor).toUpperCase(),
+        me_codSupl: orden.codsuplidor ? String(orden.codsuplidor) : this.entradaForm.get('me_codSupl')?.value,
+        me_rncSupl: orden.rncsuplidor || this.entradaForm.get('me_rncSupl')?.value,
+      });
+    }
+    return true;
   }
 
   focusNext(event: Event) {

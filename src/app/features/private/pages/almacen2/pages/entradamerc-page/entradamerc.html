@@ -50,7 +50,19 @@
           </div>
           <div class="col-md-2">
             <label class="form-label">Orden Compra</label>
-            <input type="text" class="form-control enter-next" formControlName="me_ordencomp" (input)="toUpper('me_ordencomp', $event)" (keydown.enter)="focusNext($event)">
+            <div class="input-group">
+              <input type="text" class="form-control enter-next" formControlName="me_ordencomp" (input)="toUpper('me_ordencomp', $event)" (keydown.enter)="onEnterOrdenCompra($event)" (blur)="verificarOrdenCompra(false)">
+              <button
+                type="button"
+                class="btn btn-outline-primary"
+                tabindex="-1"
+                *ngIf="puedeVerProductosOrden"
+                (click)="verProductosOrdenCompra()"
+                title="Ver productos de la orden de compra"
+              >
+                <i class="bi bi-list-check"></i>
+              </button>
+            </div>
           </div>
           <div class="col-md-1">
             <label class="form-label">Fec. Fact. Supl.</label>

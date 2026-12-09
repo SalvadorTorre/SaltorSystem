@@ -252,6 +252,21 @@
                   ></i>
                 </button>
                 <button
+                  *ngIf="puedeMarcarAceptada(factura)"
+                  class="btn btn-sm btn-outline-success"
+                  type="button"
+                  (click)="marcarAceptada(factura)"
+                  [disabled]="!!facturaMarcando || loading"
+                  title="Marcar como aceptada (la DGII sí la aceptó)"
+                >
+                  <i
+                    class="bi"
+                    [class.bi-check2-circle]="facturaMarcando !== (factura.fa_codFact || factura.fa_codfact)"
+                    [class.bi-arrow-clockwise]="facturaMarcando === (factura.fa_codFact || factura.fa_codfact)"
+                    [class.spin]="facturaMarcando === (factura.fa_codFact || factura.fa_codfact)"
+                  ></i>
+                </button>
+                <button
                   *ngIf="puedeEditarEncf(factura)"
                   class="btn btn-sm btn-warning d-inline-flex align-items-center gap-1"
                   type="button"

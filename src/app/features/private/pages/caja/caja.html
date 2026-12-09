@@ -22,6 +22,11 @@
             <i class="bi bi-calculator me-2"></i>Cuadre Caja
           </a>
         </li>
+        <li *ngIf="canView('/private/caja/cuadrecaja')">
+          <a class="dropdown-item" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" [routerLink]="['sumadora']">
+            <i class="bi bi-plus-slash-minus me-2"></i>Sumadora
+          </a>
+        </li>
         <li *ngIf="canView('/private/caja/reciboingreso')">
           <a class="dropdown-item" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" [routerLink]="['reciboingreso']">
             <i class="bi bi-journal-check me-2"></i>Recibo de Ingreso
@@ -86,6 +91,17 @@
             >
               <i class="bi bi-calculator me-2"></i>
               <span>Cuadre Caja</span>
+            </a>
+          </li>
+          <li class="nav-item" *ngIf="canView('/private/caja/cuadrecaja')">
+            <a
+              class="nav-link d-flex align-items-center"
+              routerLinkActive="active active-link"
+              [routerLinkActiveOptions]="{ exact: true }"
+              [routerLink]="['sumadora']"
+            >
+              <i class="bi bi-plus-slash-minus me-2"></i>
+              <span>Sumadora</span>
             </a>
           </li>
           <li class="nav-item" *ngIf="canView('/private/caja/reciboingreso')">
@@ -164,6 +180,18 @@
             >
               <i class="bi bi-calculator me-2"></i>
               <span>Cuadre Caja</span>
+            </a>
+          </li>
+          <li class="nav-item" *ngIf="canView('/private/caja/cuadrecaja')">
+            <a
+              class="nav-link d-flex align-items-center"
+              routerLinkActive="active active-link"
+              [routerLinkActiveOptions]="{ exact: true }"
+              [routerLink]="['sumadora']"
+              data-bs-dismiss="offcanvas"
+            >
+              <i class="bi bi-plus-slash-minus me-2"></i>
+              <span>Sumadora</span>
             </a>
           </li>
           <li class="nav-item" *ngIf="canView('/private/caja/reciboingreso')">

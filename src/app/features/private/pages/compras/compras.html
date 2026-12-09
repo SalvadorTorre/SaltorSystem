@@ -16,6 +16,15 @@
             <i class="bi bi-clipboard-check"></i>
             <span>Orden de compra</span>
           </a>
+          <a
+            *ngIf="canView('/private/compras/logistica')"
+            class="compras-link"
+            routerLinkActive="active"
+            [routerLink]="['logistica']"
+          >
+            <i class="bi bi-truck"></i>
+            <span>Logística</span>
+          </a>
         </nav>
       </aside>
     </div>

@@ -1002,6 +1002,81 @@ export class Ventainterna implements OnInit, OnDestroy {
         },
       });
   }
+  /** La venta interna que se consulta esta anulada (fa_status = 'N'). */
+  get ventaInternaNulaEnConsulta(): boolean {
+    return (
+      this.modoconsultaVentainterna &&
+      String((this.originalVentainterna as any)?.fa_status || '').trim().toUpperCase() === 'N'
+    );
+  }
+
+  /** Muestra quien anulo la venta, cuando, y el detalle que tenia. */
+  verDetalleAnulacion(): void {
+    const v: any = this.originalVentainterna || {};
+    const esc = (t: any) =>
+      String(t ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const dinero = (n: any) =>
+      new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n) || 0);
+    let detalle: any[] = [];
+    try {
+      const raw = v.vi_detalle_eliminado;
+      detalle = Array.isArray(raw) ? raw : raw ? JSON.parse(raw) : [];
+    } catch {
+      detalle = [];
+    }
+    const fecha = v.vi_eliminado_en ? new Date(v.vi_eliminado_en).toLocaleString('es-DO') : '-';
+    const filas = detalle
+      .map((d: any) => {
+        const cantidad = Number(d.df_canmerc ?? d.df_canMerc ?? 0);
+        const precio = Number(d.df_premerc ?? d.df_preMerc ?? 0);
+        const valor = Number(d.df_valmerc ?? d.df_valMerc ?? cantidad * precio);
+        return `<tr>
+          <td>${esc(d.df_codmerc ?? d.df_codMerc)}</td>
+          <td>${esc(d.df_desmerc ?? d.df_desMerc)}</td>
+          <td style="text-align:right">${esc(dinero(cantidad))}</td>
+          <td style="text-align:right">${esc(dinero(precio))}</td>
+          <td style="text-align:right">${esc(dinero(valor))}</td>
+        </tr>`;
+      })
+      .join('');
+    const total = detalle.reduce((s: number, d: any) => {
+      const cantidad = Number(d.df_canmerc ?? d.df_canMerc ?? 0);
+      const precio = Number(d.df_premerc ?? d.df_preMerc ?? 0);
+      return s + Number(d.df_valmerc ?? d.df_valMerc ?? cantidad * precio);
+    }, 0);
+    const tabla = detalle.length
+      ? `<table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:10px">
+          <thead><tr style="background:#f1f5f9">
+            <th style="text-align:left;padding:4px">Código</th>
+            <th style="text-align:left;padding:4px">Descripción</th>
+            <th style="text-align:right;padding:4px">Cant.</th>
+            <th style="text-align:right;padding:4px">Precio</th>
+            <th style="text-align:right;padding:4px">Valor</th>
+          </tr></thead>
+          <tbody>${filas}</tbody>
+          <tfoot><tr><td colspan="4" style="text-align:right;font-weight:700;padding:4px">Total</td>
+            <td style="text-align:right;font-weight:700;padding:4px">${esc(dinero(total))}</td></tr></tfoot>
+        </table>`
+      : '<p style="color:#64748b;margin-top:10px">No hay historial del detalle (la venta se anuló antes de que se guardara el historial).</p>';
+    Swal.fire({
+      title: `Anulación de la venta interna ${esc(v.fa_codFact || v.fa_codfact || '')}`,
+      html: `<div style="text-align:left">
+          <div><b>Anulada por:</b> ${esc(v.vi_eliminado_por || '-')}</div>
+          <div><b>Fecha de anulación:</b> ${esc(fecha)}</div>
+          <div style="margin-top:6px"><b>Causa:</b> ${esc(v.vi_causa_anulacion || '-')}</div>
+          <div style="margin-top:6px"><b>Detalle que tenía la venta:</b></div>
+          ${tabla}
+        </div>`,
+      icon: 'info',
+      width: 820,
+      confirmButtonText: 'Cerrar',
+    });
+  }
+
   consultarVentainterna(Ventainterna: VentainternaModelData) {
     this.modoedicionVentainterna = false;
     this.modoconsultaVentainterna = true;
@@ -1105,8 +1180,14 @@ export class Ventainterna implements OnInit, OnDestroy {
 
   eliminarVentainterna(VentainternaId: string) {
     Swal.fire({
-      title: '¿Está seguro de eliminar este Ventainterna?',
-      text: '¡No podrá revertir esto!',
+      title: `¿Eliminar la venta interna ${VentainternaId}?`,
+      text: 'Se devolverán los productos al inventario y se borrará el detalle. No podrá revertir esto.',
+      input: 'textarea',
+      inputLabel: 'Causa de la anulación',
+      inputPlaceholder: 'Escriba por qué se anula esta venta interna',
+      inputAttributes: { maxlength: '500' },
+      inputValidator: (valor: string) =>
+        String(valor || '').trim().length < 3 ? 'Debe escribir la causa de la anulación.' : null,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#3085d6',
@@ -1115,16 +1196,22 @@ export class Ventainterna implements OnInit, OnDestroy {
     }).then((result) => {
       if (result.isConfirmed) {
         this.servicioVentainterna
-          .eliminarVentainterna(VentainternaId)
-          .subscribe((response) => {
-            Swal.fire({
-              title: 'Excelente!',
-              text: 'Empresa eliminado correctamente.',
-              icon: 'success',
-              timer: 2000,
-              showConfirmButton: false,
-            });
-            this.buscarTodasVentainterna(this.currentPage);
+          .eliminarVentainterna(VentainternaId, String(result.value || '').trim())
+          .subscribe({
+            next: (response: any) => {
+              const productos = Number(response?.data?.productos || 0);
+              Swal.fire({
+                title: 'Venta interna eliminada',
+                text: `Se devolvieron ${productos} producto(s) al inventario.`,
+                icon: 'success',
+                timer: 2500,
+                showConfirmButton: false,
+              });
+              this.buscarTodasVentainterna(this.currentPage);
+            },
+            error: (error: any) => {
+              Swal.fire('Error', String(error?.message || 'No se pudo eliminar la venta interna.'), 'error');
+            },
           });
       }
     });

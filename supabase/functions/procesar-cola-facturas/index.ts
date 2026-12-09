@@ -27,8 +27,33 @@ function normalizeResult(raw: any) {
   const first = Array.isArray(payload?.results) ? payload.results[0] : null;
   const result = first ?? payload?.result ?? payload ?? {};
   const dgii = result?.responseRFCE?.dgiiResponse ?? result?.responseXML?.dgiiResponse ?? {};
+  // "success" del servidor de envio no significa que la DGII lo recibio: si el
+  // RFCE/ECF trae error (ej. read ECONNRESET) y no hay estado de la DGII, la
+  // factura NO fue enviada.
+  const fallaEnvio = text(result?.responseRFCE?.error, result?.responseXML?.error, result?.responseXML?.notSent);
+  const sinEstadoDgii = !text(result?.rfceEstado, result?.ecfEstado, dgii?.estado, result?.estado_dgii);
+  if (fallaEnvio && sinEstadoDgii) {
+    const detalle = [result?.responseRFCE?.error, result?.responseXML?.error, result?.responseXML?.notSent]
+      .map((v: any) => String(v ?? "").trim())
+      .filter((v: string, i: number, arr: string[]) => v && arr.indexOf(v) === i)
+      .join(" | ");
+    return {
+      no_enviado: true,
+      estado_dgii: "NO ENVIADO",
+      estado_envio_dgii: "ERROR",
+      codseguridad: text(result?.codigoSeguridadeCF, result?.codigoSeguridad) || null,
+      qr_link: text(result?.link_original, result?.qrUrl) || null,
+      fec_firma: text(result?.fechaHoraFirmaRFCE, result?.fechaFirma) || null,
+      dgii_track_id: null,
+      dgii_codigo: null,
+      dgii_error_message: `No enviado a la DGII (error de conexion): ${detalle}. Reenvie la factura.`,
+      dgii_response_json: result,
+      dgii_response_raw: raw,
+    };
+  }
   const estado = text(result?.estado_dgii, result?.rfceEstado, result?.estado, dgii?.estado, result?.status).toUpperCase();
   return {
+    no_enviado: false,
     estado_dgii: estado || null,
     estado_envio_dgii: estado || "PROCESADO",
     codseguridad: text(result?.codseguridad, result?.codigoSeguridad, dgii?.codigoSeguridad) || null,
@@ -95,9 +120,10 @@ Deno.serve(async (req: Request) => {
           throw Object.assign(new Error(text(resultBody?.message, `HTTP ${httpStatus}`)), { resultBody });
         }
 
-        const normalized = normalizeResult(resultBody);
+        const { no_enviado: noEnviado, ...normalized } = normalizeResult(resultBody);
         const dgiiState = text(normalized.estado_dgii).toUpperCase();
-        const queueState = dgiiState.includes("CONDICIONAL") ? "ACEPTADO_CONDICIONAL"
+        const queueState = noEnviado ? "ERROR"
+          : dgiiState.includes("CONDICIONAL") ? "ACEPTADO_CONDICIONAL"
           : dgiiState.includes("ACEPT") || dgiiState === "SUCCESS" ? "ACEPTADO"
           : dgiiState.includes("RECHAZ") ? "RECHAZADO" : "VERIFICAR";
 
