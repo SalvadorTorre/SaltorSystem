@@ -281,3 +281,30 @@
 .navbar-nav {
   flex-wrap: wrap;
 }
+
+/* Empresa y sucursal de la sesion, al lado del boton del usuario */
+.sesion-empresa {
+  color: #ffffff;
+  line-height: 1.15;
+  max-width: 320px;
+  min-width: 0;
+}
+.sesion-empresa-nombre {
+  font-weight: 700;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sesion-empresa-sucursal {
+  font-size: 0.78rem;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 575.98px) {
+  .sesion-empresa {
+    max-width: 150px;
+  }
+}

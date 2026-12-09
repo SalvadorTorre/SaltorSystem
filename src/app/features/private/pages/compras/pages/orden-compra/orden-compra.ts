@@ -8,6 +8,9 @@ import {
 } from 'src/app/core/services/compras/orden-compra.service';
 import { ServicioEmpresa } from 'src/app/core/services/mantenimientos/empresas/empresas.service';
 import { ServicioSucursal } from 'src/app/core/services/mantenimientos/sucursal/sucursal.service';
+import { ServicioRnc } from 'src/app/core/services/mantenimientos/rnc/rnc.service';
+import { PrintingService } from 'src/app/core/services/utils/printing.service';
+import { ServicioLogistica } from 'src/app/core/services/compras/logistica.service';
 
 interface LineaOrden extends OrdenCompraDetalle {
   uid: number;
@@ -22,13 +25,19 @@ export class OrdenCompraComponent implements OnInit {
   tab: 'nueva' | 'consulta' = 'nueva';
 
   readonly condicionesPago = ['Crédito', 'Contado'];
+  readonly opcionesTransporte = [
+    { valor: 'LOGISTICA', texto: 'Logística' },
+    { valor: 'SUPLIDOR', texto: 'Suplidor' },
+  ];
 
   /** Codigo y nombre del usuario conectado (se guarda en codusuario). */
   readonly usuarioTexto = [
     String(localStorage.getItem('codigousuario') || '').trim(),
     String(localStorage.getItem('username') || '').trim(),
   ].filter(Boolean).join(' - ');
-  readonly estados: Record<string, string> = { P: 'Pendiente', R: 'Recibida', A: 'Anulada' };
+  readonly estados: Record<string, string> = { P: 'Pendiente', E: 'Recibida parcial', R: 'Recibida', A: 'Anulada' };
+  /** Recepcion de la orden abierta: pedido vs recibido y entradas de mercancia. */
+  recepcion: any = null;
 
   // ---- Nueva / editar orden ----
   orden: OrdenCompra = this.ordenVacia();
@@ -36,6 +45,8 @@ export class OrdenCompraComponent implements OnInit {
   private uid = 1;
   guardando = false;
   soloLectura = false;
+  /** La orden se abrio con el boton Visualizar (solo consulta). */
+  modoVisualizar = false;
 
   textoSuplidor = '';
   suplidores: any[] = [];
@@ -57,6 +68,14 @@ export class OrdenCompraComponent implements OnInit {
 
   // ---- Empresas y sucursales (la orden se hace para cualquier empresa) ----
   empresas: any[] = [];
+  textoEmpresa = '';
+  buscandoRnc = false;
+  private ultimoRncBuscado = '';
+  listaEmpresaAbierta = false;
+  indiceEmpresa = 0;
+  textoSucursal = '';
+  listaSucursalAbierta = false;
+  indiceSucursal = 0;
   sucursales: any[] = [];
 
   sucursalesDe(codEmpre: any): any[] {
@@ -105,6 +124,166 @@ export class OrdenCompraComponent implements OnInit {
     setTimeout(() => input.select(), 0);
   }
 
+  // ===================== empresa (buscador) =====================
+  private normalizarBusqueda(valor: any): string {
+    return String(valor ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
+  }
+
+  etiquetaEmpresa(codigo: any): string {
+    const cod = String(codigo || '').trim();
+    if (!cod) return '';
+    const e = this.empresas.find(
+      (x) => String(x?.cod_empre || '').trim().toUpperCase() === cod.toUpperCase(),
+    );
+    return e ? `${e.cod_empre} - ${e.nom_empre}` : cod;
+  }
+
+  /** La lista siempre muestra todas las empresas; lo escrito resalta las que coinciden. */
+  coincideEmpresa(e: any): boolean {
+    const texto = this.normalizarBusqueda(this.textoEmpresa);
+    if (!texto) return true;
+    return (
+      this.normalizarBusqueda(e?.nom_empre).includes(texto) ||
+      this.normalizarBusqueda(e?.cod_empre).startsWith(texto) ||
+      this.normalizarBusqueda(`${e?.cod_empre} - ${e?.nom_empre}`).includes(texto)
+    );
+  }
+
+  abrirListaEmpresa(event?: Event): void {
+    if (this.destinoBloqueado) return;
+    if (!this.listaEmpresaAbierta) {
+      this.textoEmpresa = this.etiquetaEmpresa(this.orden.codempresa);
+      this.listaEmpresaAbierta = true;
+      const actual = this.empresas.findIndex(
+        (e) => String(e?.cod_empre || '').trim() === String(this.orden.codempresa || '').trim(),
+      );
+      this.indiceEmpresa = actual >= 0 ? actual : 0;
+      this.desplazarAFila('empresa', this.indiceEmpresa);
+      const input = event?.target as HTMLInputElement | null;
+      if (input) setTimeout(() => input.select(), 0);
+    }
+  }
+
+  cerrarListaEmpresa(): void {
+    this.listaEmpresaAbierta = false;
+    this.textoEmpresa = '';
+  }
+
+  onTextoEmpresa(valor: string): void {
+    this.textoEmpresa = String(valor ?? '');
+    this.listaEmpresaAbierta = true;
+    const primera = this.empresas.findIndex((e) => this.coincideEmpresa(e));
+    this.indiceEmpresa = primera >= 0 ? primera : 0;
+    this.desplazarAFila('empresa', this.indiceEmpresa);
+  }
+
+  onTeclaEmpresa(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      this.cerrarListaEmpresa();
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    if (!this.listaEmpresaAbierta) this.abrirListaEmpresa();
+    const total = this.empresas.length;
+    if (!total) return;
+    const paso = event.key === 'ArrowDown' ? 1 : -1;
+    this.indiceEmpresa = (this.indiceEmpresa + paso + total) % total;
+    this.desplazarAFila('empresa', this.indiceEmpresa);
+  }
+
+  seleccionarEmpresa(e: any): void {
+    const codigo = String(e?.cod_empre || '').trim();
+    const cambio = codigo !== String(this.orden.codempresa || '').trim();
+    this.orden.codempresa = codigo;
+    this.cerrarListaEmpresa();
+    if (cambio) {
+      this.onEmpresaOrden();
+    } else {
+      this.enfocar(this.orden.codsucursal ? 'ocSuplidor' : 'ocSucursal');
+    }
+  }
+
+  // ===================== sucursal (buscador) =====================
+  etiquetaSucursal(codigo: any): string {
+    const cod = Number(codigo);
+    if (!cod) return '';
+    const s = this.sucursalesDe(this.orden.codempresa).find((x) => Number(x?.cod_sucursal) === cod);
+    return s ? `${s.cod_sucursal} - ${s.nom_sucursal}` : String(cod);
+  }
+
+  /** La lista siempre muestra todas las sucursales de la empresa; lo escrito resalta las que coinciden. */
+  coincideSucursal(s: any): boolean {
+    const texto = this.normalizarBusqueda(this.textoSucursal);
+    if (!texto) return true;
+    return (
+      this.normalizarBusqueda(s?.nom_sucursal).includes(texto) ||
+      this.normalizarBusqueda(s?.cod_sucursal).startsWith(texto) ||
+      this.normalizarBusqueda(`${s?.cod_sucursal} - ${s?.nom_sucursal}`).includes(texto)
+    );
+  }
+
+  abrirListaSucursal(event?: Event): void {
+    if (this.destinoBloqueado || !this.orden.codempresa) return;
+    if (!this.listaSucursalAbierta) {
+      this.textoSucursal = this.etiquetaSucursal(this.orden.codsucursal);
+      this.listaSucursalAbierta = true;
+      const actual = this.sucursalesDe(this.orden.codempresa).findIndex(
+        (s) => Number(s?.cod_sucursal) === Number(this.orden.codsucursal),
+      );
+      this.indiceSucursal = actual >= 0 ? actual : 0;
+      this.desplazarAFila('sucursal', this.indiceSucursal);
+      const input = event?.target as HTMLInputElement | null;
+      if (input) setTimeout(() => input.select(), 0);
+    }
+  }
+
+  cerrarListaSucursal(): void {
+    this.listaSucursalAbierta = false;
+    this.textoSucursal = '';
+  }
+
+  onTextoSucursal(valor: string): void {
+    this.textoSucursal = String(valor ?? '');
+    this.listaSucursalAbierta = true;
+    const primera = this.sucursalesDe(this.orden.codempresa).findIndex((s) => this.coincideSucursal(s));
+    this.indiceSucursal = primera >= 0 ? primera : 0;
+    this.desplazarAFila('sucursal', this.indiceSucursal);
+  }
+
+  onTeclaSucursal(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      this.cerrarListaSucursal();
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    if (!this.listaSucursalAbierta) this.abrirListaSucursal();
+    const total = this.sucursalesDe(this.orden.codempresa).length;
+    if (!total) return;
+    const paso = event.key === 'ArrowDown' ? 1 : -1;
+    this.indiceSucursal = (this.indiceSucursal + paso + total) % total;
+    this.desplazarAFila('sucursal', this.indiceSucursal);
+  }
+
+  seleccionarSucursal(s: any): void {
+    this.orden.codsucursal = Number(s?.cod_sucursal) || null;
+    this.cerrarListaSucursal();
+    this.onSucursalOrden();
+  }
+
+  private desplazarAFila(lista: string, indice: number): void {
+    setTimeout(() => {
+      document
+        .querySelector(`.oc-dropdown [data-fila="${lista}-${indice}"]`)
+        ?.scrollIntoView({ block: 'nearest' });
+    }, 0);
+  }
+
   /** Al elegir la empresa pasa a la sucursal (o al suplidor si solo tiene una). */
   onEmpresaOrden(): void {
     const sucursales = this.sucursalesDe(this.orden.codempresa);
@@ -150,6 +329,9 @@ export class OrdenCompraComponent implements OnInit {
     private readonly servicio: ServicioOrdenCompra,
     private readonly servicioEmpresa: ServicioEmpresa,
     private readonly servicioSucursal: ServicioSucursal,
+    private readonly servicioRnc: ServicioRnc,
+    private readonly printingService: PrintingService,
+    private readonly servicioLogistica: ServicioLogistica,
   ) {}
 
   ngOnInit(): void {
@@ -157,6 +339,7 @@ export class OrdenCompraComponent implements OnInit {
     const hoy = new Date();
     this.filtroDesde = this.fechaIso(new Date(hoy.getFullYear(), hoy.getMonth(), 1));
     this.filtroHasta = this.fechaIso(hoy);
+    this.enfocar('ocEmpresa');
   }
 
   // ===================== utilidades =====================
@@ -180,6 +363,7 @@ export class OrdenCompraComponent implements OnInit {
       nomsuplidor: '',
       rncsuplidor: '',
       condicionpago: 'Crédito',
+      transporte: '',
       observacion: '',
       status: 'P',
       estadocxp: 'PENDIENTE',
@@ -213,6 +397,7 @@ export class OrdenCompraComponent implements OnInit {
     const s = String(status || '').toUpperCase();
     if (s === 'A') return 'badge bg-danger';
     if (s === 'R') return 'badge bg-success';
+    if (s === 'E') return 'badge bg-info text-dark';
     return 'badge bg-warning text-dark';
   }
 
@@ -228,6 +413,26 @@ export class OrdenCompraComponent implements OnInit {
     event.preventDefault();
 
     const accion = actual.getAttribute('data-enter');
+    if (accion === 'empresa') {
+      const e = this.listaEmpresaAbierta ? this.empresas[this.indiceEmpresa] : null;
+      if (e) {
+        this.seleccionarEmpresa(e);
+        return;
+      }
+      if (!this.orden.codempresa) return;
+      this.cerrarListaEmpresa();
+    }
+    if (accion === 'sucursal') {
+      const s = this.listaSucursalAbierta
+        ? this.sucursalesDe(this.orden.codempresa)[this.indiceSucursal]
+        : null;
+      if (s) {
+        this.seleccionarSucursal(s);
+        return;
+      }
+      if (!this.orden.codsucursal) return;
+      this.cerrarListaSucursal();
+    }
     if (accion === 'producto-codigo') {
       void this.enterEnCodigo();
       return;
@@ -241,6 +446,10 @@ export class OrdenCompraComponent implements OnInit {
         this.limpiarBusquedaProducto();
         this.enfocar('ocCapturaCantidad');
       }
+      return;
+    }
+    if (accion === 'rnc') {
+      void this.buscarRncSuplidor(true);
       return;
     }
     if (accion === 'suplidor' && this.suplidores.length) {
@@ -358,6 +567,77 @@ export class OrdenCompraComponent implements OnInit {
     clearTimeout(this.timerSuplidor);
     // Con RNC ya cargado se salta el RNC y se va a la condicion de pago.
     if (moverFoco) this.enfocar(this.orden.rncsuplidor ? 'ocCondicion' : 'ocRnc');
+  }
+
+  transporteTexto(valor: any): string {
+    const v = String(valor || '').trim().toUpperCase();
+    return this.opcionesTransporte.find((o) => o.valor === v)?.texto || '';
+  }
+
+  // ===================== RNC del suplidor =====================
+  /**
+   * Si el suplidor quedo en blanco y se escribe el RNC, se busca primero en
+   * la tabla de suplidores y, si no existe, en el padron de la DGII (igual que
+   * Entrada de mercancia) para colocar el nombre del suplidor.
+   */
+  async buscarRncSuplidor(conEnter: boolean): Promise<void> {
+    if (this.soloLectura) return;
+    const rnc = String(this.orden.rncsuplidor || '').replace(/\D/g, '');
+    const sinSuplidor = !String(this.textoSuplidor || this.orden.nomsuplidor || '').trim();
+
+    if (!rnc || !sinSuplidor) {
+      if (conEnter) this.enfocar('ocCondicion');
+      return;
+    }
+    this.orden.rncsuplidor = rnc;
+    if (rnc.length !== 9 && rnc.length !== 11) {
+      if (conEnter) {
+        await Swal.fire('RNC inválido', 'El RNC debe tener 9 dígitos o la cédula 11 dígitos.', 'warning');
+        this.enfocar('ocRnc');
+      }
+      return;
+    }
+    if (!conEnter && this.ultimoRncBuscado === rnc) return;
+    if (this.buscandoRnc) return;
+    this.ultimoRncBuscado = rnc;
+    this.buscandoRnc = true;
+    try {
+      // 1) Suplidor ya registrado con ese RNC.
+      const filas = await firstValueFrom(this.servicio.buscarSuplidores(rnc)).catch(() => []);
+      const registrado = (filas || []).find(
+        (s: any) => String(s?.su_rncsupl || '').replace(/\D/g, '') === rnc,
+      );
+      if (registrado) {
+        this.seleccionarSuplidor(registrado);
+        this.enfocar('ocCondicion');
+        return;
+      }
+
+      // 2) Padron de la DGII.
+      const resp: any = await firstValueFrom(this.servicioRnc.buscarRncPorrncId(rnc));
+      const data = resp?.data;
+      const row = Array.isArray(data) ? data[0] : Array.isArray(data?.data) ? data.data[0] : data;
+      const razon = String(row?.rason || row?.razon || row?.razon_social || '').trim().toUpperCase();
+      if (razon) {
+        this.orden.codsuplidor = null;
+        this.orden.nomsuplidor = razon;
+        this.textoSuplidor = razon;
+        this.suplidores = [];
+        this.enfocar('ocCondicion');
+        return;
+      }
+      if (conEnter) {
+        await Swal.fire('RNC no encontrado', 'No se encontró razón social para ese RNC. Escriba el nombre del suplidor.', 'info');
+        this.enfocar('ocSuplidor');
+      }
+    } catch (error: any) {
+      console.error('[OrdenCompra] Error consultando RNC', error);
+      if (conEnter) {
+        await Swal.fire('Error', String(error?.message || 'No se pudo consultar el RNC.'), 'error');
+      }
+    } finally {
+      this.buscandoRnc = false;
+    }
   }
 
   // ===================== productos =====================
@@ -507,24 +787,65 @@ export class OrdenCompraComponent implements OnInit {
   }
 
   // ===================== guardar =====================
+  /**
+   * Pestana "Nueva orden": si hay una orden existente cargada (consultada o
+   * en edicion) se limpia el formulario para crear una nueva. Si es una orden
+   * nueva aun sin guardar, se conserva lo que se estaba capturando.
+   */
+  irNuevaOrden(): void {
+    if (this.orden.codorden || this.soloLectura || this.modoVisualizar) {
+      this.nuevaOrden();
+      return;
+    }
+    this.tab = 'nueva';
+    this.enfocar('ocEmpresa');
+  }
+
   nuevaOrden(): void {
+    this.recepcion = null;
     this.orden = this.ordenVacia();
     this.lineas = [];
     this.textoSuplidor = '';
     this.suplidores = [];
     this.productos = [];
     this.soloLectura = false;
+    this.modoVisualizar = false;
     this.tab = 'nueva';
+    this.enfocar('ocEmpresa');
   }
 
   async guardar(): Promise<void> {
     if (this.guardando || this.soloLectura) return;
-    if (!this.destinoElegido) {
-      Swal.fire('Empresa y sucursal', 'Seleccione la empresa y la sucursal de la orden.', 'warning');
+    if (!String(this.orden.codempresa || '').trim()) {
+      await Swal.fire('Empresa requerida', 'Seleccione la empresa de la orden.', 'warning');
+      this.enfocar('ocEmpresa');
       return;
     }
-    if (!this.orden.nomsuplidor.trim()) {
-      Swal.fire('Suplidor requerido', 'Seleccione el suplidor de la orden.', 'warning');
+    if (!this.destinoElegido) {
+      await Swal.fire('Sucursal requerida', 'Seleccione la sucursal de la orden.', 'warning');
+      this.enfocar('ocSucursal');
+      return;
+    }
+    if (!String(this.orden.nomsuplidor || '').trim()) {
+      await Swal.fire('Suplidor requerido', 'Seleccione el suplidor o escriba su RNC.', 'warning');
+      this.enfocar('ocSuplidor');
+      return;
+    }
+    const rnc = String(this.orden.rncsuplidor || '').replace(/\D/g, '');
+    if (!rnc) {
+      await Swal.fire('RNC requerido', 'Escriba el RNC del suplidor.', 'warning');
+      this.enfocar('ocRnc');
+      return;
+    }
+    if (rnc.length !== 9 && rnc.length !== 11) {
+      await Swal.fire('RNC inválido', 'El RNC debe tener 9 dígitos o la cédula 11 dígitos.', 'warning');
+      this.enfocar('ocRnc');
+      return;
+    }
+    this.orden.rncsuplidor = rnc;
+    if (!['LOGISTICA', 'SUPLIDOR'].includes(String(this.orden.transporte || ''))) {
+      await Swal.fire('Transporte requerido', 'Seleccione el transporte: Logística o Suplidor.', 'warning');
+      this.enfocar('ocTransporte');
       return;
     }
     if (!this.lineas.length) {
@@ -552,6 +873,12 @@ export class OrdenCompraComponent implements OnInit {
   }
 
   // ===================== consulta =====================
+  /** Al abrir la pestaña de consulta se muestran las órdenes de una vez. */
+  abrirConsulta(): void {
+    this.tab = 'consulta';
+    if (!this.cargandoConsulta) this.consultar();
+  }
+
   consultar(): void {
     this.cargandoConsulta = true;
     this.consultaRealizada = true;
@@ -585,7 +912,12 @@ export class OrdenCompraComponent implements OnInit {
     );
   }
 
-  async abrirOrden(o: OrdenCompra): Promise<void> {
+  /** Visualizar: abre la orden en la pantalla de la orden, sin poder editarla. */
+  verOrden(o: OrdenCompra): Promise<void> {
+    return this.abrirOrden(o, true);
+  }
+
+  async abrirOrden(o: OrdenCompra, soloVer = false): Promise<void> {
     try {
       const data = await firstValueFrom(this.servicio.obtener(String(o.codorden)));
       if (!data) {
@@ -605,10 +937,135 @@ export class OrdenCompraComponent implements OnInit {
         costo: Number(d.costo) || 0,
         porc_itbis: 0, // costos con ITBIS incluido
       }));
-      this.soloLectura = String(this.orden.status || '').toUpperCase() !== 'P';
+      this.soloLectura = soloVer || String(this.orden.status || '').toUpperCase() !== 'P';
+      this.modoVisualizar = soloVer;
       this.tab = 'nueva';
+      void this.cargarRecepcion();
     } catch (error: any) {
       Swal.fire('Error', String(error?.message || 'No se pudo abrir la orden.'), 'error');
+    }
+  }
+
+  // ===================== recepcion (entradas de mercancia) =====================
+  async cargarRecepcion(): Promise<void> {
+    this.recepcion = null;
+    const cod = String(this.orden.codorden || '').trim();
+    const status = String(this.orden.status || '').toUpperCase();
+    if (!cod || (status !== 'E' && status !== 'R')) return;
+    try {
+      this.recepcion = await this.servicio.recepcion(cod);
+    } catch {
+      this.recepcion = null;
+    }
+  }
+
+  pendienteLinea(l: any): number {
+    return Math.max(this.redondear((Number(l?.cantidad) || 0) - (Number(l?.recibido) || 0)), 0);
+  }
+
+  async cerrarOrden(): Promise<void> {
+    const cod = String(this.orden.codorden || '').trim();
+    if (!cod || String(this.orden.status || '').toUpperCase() !== 'E') return;
+    const r = await Swal.fire({
+      title: `Cerrar orden ${cod}`,
+      html: 'La orden quedará como <b>Recibida</b> aunque falte mercancía (el suplidor no enviará el resto).',
+      icon: 'warning',
+      input: 'textarea',
+      inputLabel: 'Motivo (obligatorio)',
+      inputAttributes: { maxlength: '500' },
+      showCancelButton: true,
+      confirmButtonText: 'Cerrar orden',
+      cancelButtonText: 'Cancelar',
+      reverseButtons: true,
+      inputValidator: (v) => (!String(v || '').trim() ? 'Indique el motivo.' : null),
+    });
+    if (!r.isConfirmed) return;
+    try {
+      await this.servicio.cerrar(cod, String(r.value || ''));
+      this.orden.status = 'R';
+      const enLista = this.ordenes?.find?.((o: any) => o.codorden === cod);
+      if (enLista) enLista.status = 'R';
+      await this.cargarRecepcion();
+      Swal.fire({ icon: 'success', title: 'Orden cerrada', timer: 1500, showConfirmButton: false });
+    } catch (error: any) {
+      Swal.fire('Error', String(error?.message || 'No se pudo cerrar la orden.'), 'error');
+    }
+  }
+
+  // ===================== historial de logistica =====================
+  esLogistica(o: any): boolean {
+    return String(o?.transporte || '').trim().toUpperCase() === 'LOGISTICA';
+  }
+
+  async verHistorialLogistica(o: any): Promise<void> {
+    const cod = String(o?.codorden || '').trim();
+    if (!cod) return;
+    const textoAccion: Record<string, string> = {
+      ASIGNAR: 'Asignó chofer',
+      RETIRAR: 'Retiró en suplidor',
+      ENTREGAR: 'Entregó',
+      NOTA: 'Nota',
+    };
+    const textoEstado: Record<string, string> = {
+      PENDIENTE: 'Pendiente de asignar',
+      ASIGNADA: 'Asignada',
+      RETIRADA: 'Retirada',
+      ENTREGADA: 'Entregada',
+    };
+    const fechaHora = (v: any) => {
+      if (!v) return '—';
+      const f = new Date(v);
+      return isNaN(f.getTime())
+        ? String(v)
+        : f.toLocaleString('es-DO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    };
+    try {
+      const movs = await this.servicioLogistica.movimientos(cod);
+      const ultimo = movs[movs.length - 1];
+      const estado = ultimo?.estado || 'PENDIENTE';
+      const fechaDe = (accion: string) => {
+        const m = [...movs].reverse().find((x) => x.accion === accion);
+        return m ? fechaHora(m.created_at) : '—';
+      };
+      const filas = movs.length
+        ? movs
+            .map(
+              (m) => `<tr>
+                <td class="text-nowrap">${this.esc(fechaHora(m.created_at))}</td>
+                <td>${this.esc(textoAccion[m.accion] || m.accion)}</td>
+                <td>${this.esc(m.nomchofer || '')}</td>
+                <td>${this.esc(m.nota || '')}</td>
+                <td>${this.esc(m.usuario || '')}</td></tr>`,
+            )
+            .join('')
+        : '<tr><td colspan="5" class="text-center text-muted">Sin movimientos de logística todavía.</td></tr>';
+
+      await Swal.fire({
+        title: `Logística · Orden ${this.esc(cod)}`,
+        width: 860,
+        html: `
+          <div class="text-start small">
+            <div class="d-flex flex-wrap gap-3 mb-2">
+              <div><b>Suplidor:</b> ${this.esc(o?.nomsuplidor || '')}</div>
+              <div><b>Estado:</b> ${this.esc(textoEstado[estado] || estado)}</div>
+              <div><b>Chofer:</b> ${this.esc(ultimo?.nomchofer || '—')}</div>
+            </div>
+            <div class="d-flex flex-wrap gap-3 mb-3">
+              <div><b>Asignada:</b> ${this.esc(fechaDe('ASIGNAR'))}</div>
+              <div><b>Retirada:</b> ${this.esc(fechaDe('RETIRAR'))}</div>
+              <div><b>Entregada:</b> ${this.esc(fechaDe('ENTREGAR'))}</div>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-sm table-bordered align-middle">
+                <thead class="table-light"><tr><th>Fecha</th><th>Movimiento</th><th>Chofer</th><th>Nota</th><th>Usuario</th></tr></thead>
+                <tbody>${filas}</tbody>
+              </table>
+            </div>
+          </div>`,
+        confirmButtonText: 'Cerrar',
+      });
+    } catch (error: any) {
+      Swal.fire('Error', String(error?.message || 'No se pudo cargar el historial de logística.'), 'error');
     }
   }
 
@@ -649,64 +1106,102 @@ export class OrdenCompraComponent implements OnInit {
     return new Intl.NumberFormat('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(v) || 0);
   }
 
-  imprimir(): void {
+  /** Ticket de 80mm de la orden de compra (formato tipo recibo). */
+  async imprimir(): Promise<void> {
     if (!this.orden.codorden) {
       Swal.fire('Guarde la orden', 'Guarde la orden antes de imprimirla.', 'info');
       return;
     }
-    const empresaOrden = this.empresas.find(
-      (e) => String(e?.cod_empre || '').trim().toUpperCase() === String(this.orden.codempresa || '').trim().toUpperCase(),
+    const e = this.empresas.find(
+      (x) => String(x?.cod_empre || '').trim().toUpperCase() === String(this.orden.codempresa || '').trim().toUpperCase(),
     );
-    const empresa = empresaOrden?.nom_empre || String(this.orden.codempresa || '');
-    const rncEmpresa = empresaOrden?.rnc_empre || '';
-    const sucursalNombre = this.nombreSucursal(this.orden.codsucursal);
+    const s = this.sucursalesDe(this.orden.codempresa).find(
+      (x) => Number(x?.cod_sucursal) === Number(this.orden.codsucursal),
+    );
+    const suplidor = await this.servicio.obtenerSuplidor(this.orden.codsuplidor).catch(() => null);
+
+    const empresa = String(e?.nom_empre || this.orden.codempresa || '').trim();
+    const sucursal = String(s?.nom_sucursal || '').trim();
+    const direccion = String(s?.dir_sucursal || e?.dir_empre || '').trim();
+    const telefono = String(s?.tel_sucursal || e?.tel_empre || '').trim();
+    const rncEmpresa = String(e?.rnc_empre || '').trim();
+
+    const creada = this.orden.created_at ? new Date(this.orden.created_at) : new Date();
+    const hora = creada.toLocaleTimeString('es-DO', { hour: 'numeric', minute: '2-digit' });
+
+    // Costos con ITBIS incluido: se desglosa el 18% del total.
+    const total = this.redondear(this.total);
+    const subtotal = this.redondear(total / 1.18);
+    const itbis = this.redondear(total - subtotal);
+
     const filas = this.lineas
-      .map(
-        (l, i) => `<tr>
-          <td>${i + 1}</td><td>${this.esc(l.codproducto)}</td><td>${this.esc(l.descripcion)}</td>
-          <td class="n">${this.dinero(l.cantidad)}</td><td class="n">${this.dinero(l.costo)}</td>
-          <td class="n">${this.dinero(this.subtotalLinea(l))}</td></tr>`,
-      )
+      .map((l) => `
+        <div class="it">
+          <span class="c1">${this.dinero(l.cantidad)}</span>
+          <span class="c2">UNID</span>
+          <span class="c3">${this.dinero(l.costo)}</span>
+          <span class="c4">${this.dinero(this.subtotalLinea(l))}</span>
+        </div>
+        <div class="desc">${this.esc(l.descripcion)}${l.codproducto ? ` (${this.esc(l.codproducto)})` : ''}</div>`)
       .join('');
+
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Orden ${this.esc(this.orden.codorden)}</title>
       <style>
-        body{font-family:Arial,sans-serif;font-size:12px;margin:24px;color:#111}
-        h1{font-size:18px;margin:0}
-        table{width:100%;border-collapse:collapse;margin-top:12px}
-        th,td{border:1px solid #ccc;padding:5px}
-        th{background:#f1f5f9;text-align:left}
-        .n{text-align:right}
-        .cab{display:flex;justify-content:space-between;margin-top:8px}
-        .tot{margin-top:10px;margin-left:auto;width:260px}
-        .tot div{display:flex;justify-content:space-between;padding:2px 0}
-        .firma{margin-top:60px;display:flex;justify-content:space-around}
-        .firma div{border-top:1px solid #333;width:200px;text-align:center;padding-top:4px}
+        @page { size: 80mm auto; margin: 3mm; }
+        * { box-sizing: border-box; }
+        body { width: 74mm; margin: 0; color: #000; font-family: Arial, Helvetica, sans-serif; font-size: 11px; }
+        .center { text-align: center; }
+        .emp { font-size: 14px; font-weight: 700; text-align: center; }
+        .small { font-size: 10px; }
+        .titulo { font-size: 17px; font-weight: 700; text-align: center; letter-spacing: .5px;
+                  border-top: 1px solid #000; border-bottom: 1px solid #000; margin: 5px 0; padding: 2px 0; }
+        .row { display: flex; justify-content: space-between; gap: 6px; }
+        .lbl { text-decoration: underline; font-weight: 700; }
+        .b { font-weight: 700; }
+        .sep { border-top: 1px solid #000; margin: 4px 0; }
+        .cab, .it { display: flex; }
+        .cab { font-weight: 700; border-bottom: 1px solid #000; padding-bottom: 1px; }
+        .c1 { width: 17%; } .c2 { width: 20%; } .c3 { width: 28%; text-align: right; } .c4 { width: 35%; text-align: right; }
+        .desc { padding: 1px 0 4px; }
+        .tot .row span:first-child { text-decoration: underline; font-weight: 700; }
+        .tot .total { font-size: 13px; font-weight: 700; }
+        .firma { margin-top: 34px; border-top: 1px solid #000; text-align: center; padding-top: 2px; }
+        .nota { margin-top: 10px; }
       </style></head><body>
-      <h1>${this.esc(empresa)}</h1><div>RNC: ${this.esc(rncEmpresa)} · Sucursal: ${this.esc(sucursalNombre)}</div>
-      <h2 style="font-size:16px;margin:14px 0 4px">ORDEN DE COMPRA No. ${this.esc(this.orden.codorden)}</h2>
-      <div class="cab">
-        <div><b>Suplidor:</b> ${this.esc(this.orden.nomsuplidor)}<br><b>RNC:</b> ${this.esc(this.orden.rncsuplidor)}</div>
-        <div><b>Fecha:</b> ${this.esc(this.formatearFecha(this.orden.fecorden))}<br>
-          <b>Condición:</b> ${this.esc(this.orden.condicionpago)}<br>
-          <b>Estado:</b> ${this.esc(this.estadoTexto(this.orden.status))}</div>
-      </div>
-      <table><thead><tr><th>#</th><th>Código</th><th>Descripción</th><th class="n">Cant.</th>
-        <th class="n">Costo</th><th class="n">Total</th></tr></thead>
-        <tbody>${filas}</tbody></table>
-      <div class="tot">
-        <div><span>Total (ITBIS incluido)</span><b>${this.dinero(this.total)}</b></div>
-      </div>
-      ${this.orden.observacion ? `<p><b>Observación:</b> ${this.esc(this.orden.observacion)}</p>` : ''}
-      <div class="firma"><div>Preparado por</div><div>Autorizado por</div></div>
-      <script>window.onload=function(){window.print();}</script>
+        <div class="emp">${this.esc(empresa)}${sucursal ? `(${this.esc(sucursal.toUpperCase())})` : ''}</div>
+        ${direccion ? `<div class="center small">${this.esc(direccion)}</div>` : ''}
+        ${telefono ? `<div class="center small">${this.esc(telefono)}</div>` : ''}
+        ${rncEmpresa ? `<div class="center small">${this.esc(rncEmpresa)}</div>` : ''}
+        <div class="titulo">ORDEN DE COMPRA</div>
+        <div class="row"><span><b>No.</b> : <b>${this.esc(this.orden.codorden)}</b></span></div>
+        <div class="row"><span><b>Fecha:</b> ${this.esc(this.formatearFecha(this.orden.fecorden))}</span><span>${this.esc(hora)}</span></div>
+        <div class="sep"></div>
+        <div class="lbl">Suplidor</div>
+        <div class="b">${this.esc(this.orden.nomsuplidor)}</div>
+        ${this.orden.rncsuplidor ? `<div>${this.esc(this.orden.rncsuplidor)}</div>` : ''}
+        ${suplidor?.su_dirsupl ? `<div>${this.esc(suplidor.su_dirsupl)}</div>` : ''}
+        <div class="row"><span>${this.esc(suplidor?.su_telsupl || '')}</span>
+          <span class="b">CONDICION: ${this.esc(String(this.orden.condicionpago || '').toUpperCase())}</span></div>
+        <div class="row"><span></span><span class="b">TRANSPORTE: ${this.esc(this.transporteTexto(this.orden.transporte).toUpperCase())}</span></div>
+        <div class="sep"></div>
+        <div class="cab"><span class="c1">CANT</span><span class="c2">UNIDAD</span><span class="c3">PRECIO</span><span class="c4">TOTAL</span></div>
+        ${filas}
+        <div class="sep"></div>
+        <div class="tot">
+          <div class="row"><span>Sub-Total</span><span>${this.dinero(subtotal)}</span></div>
+          <div class="row"><span>Itbis</span><span>${this.dinero(itbis)}</span></div>
+          <div class="row total"><span>Total</span><span>${this.dinero(total)}</span></div>
+        </div>
+        <div class="firma">Preparado por${this.usuarioTexto ? `: ${this.esc(this.usuarioTexto)}` : ''}</div>
+        <div class="firma">Autorizado por</div>
+        <div class="nota"><span class="lbl">Nota</span> ${this.esc(this.orden.observacion || '')}</div>
       </body></html>`;
-    const w = window.open('', '_blank', 'width=900,height=700');
-    if (!w) {
-      Swal.fire('Ventana bloqueada', 'Permita las ventanas emergentes para imprimir.', 'info');
-      return;
+
+    try {
+      await this.printingService.printHtmlContent(html, 'ticket');
+    } catch (error: any) {
+      console.error('[OrdenCompra] Error imprimiendo', error);
+      Swal.fire('Error', String(error?.message || 'No se pudo imprimir la orden.'), 'error');
     }
-    w.document.open();
-    w.document.write(html);
-    w.document.close();
   }
 }

@@ -78,7 +78,7 @@ export class FacturasPendientesComponent implements OnInit {
         this.allFacturas = (response.data || [])
           .filter((factura: any) =>
             !this.esStatusExcluido(factura) &&
-            (this.faltaNcf(factura) || this.esRechazadaDgii(factura) || this.esSuccessEnvioDgii(factura)) &&
+            (this.faltaNcf(factura) || this.esRechazadaDgii(factura) || this.esErrorEnvioDgii(factura) || this.esSuccessEnvioDgii(factura)) &&
             this.cumpleFiltrosLocales(factura)
           )
           .sort(
@@ -193,11 +193,77 @@ export class FacturasPendientesComponent implements OnInit {
   }
 
   esRechazadaDgii(factura: any): boolean {
-    return this.normalizarTexto(factura?.estado_dgii).includes('RECHAZADO');
+    return (
+      this.normalizarTexto(factura?.estado_dgii).includes('RECHAZ') ||
+      this.normalizarTexto(factura?.estado_envio_dgii).includes('RECHAZ')
+    );
   }
 
   esSuccessEnvioDgii(factura: any): boolean {
     return this.normalizarTexto(factura?.estado_envio_dgii).includes('SUCCESS');
+  }
+
+  /** Error de envio / no enviada a la DGII (y no aceptada). */
+  esErrorEnvioDgii(factura: any): boolean {
+    if (this.esAceptadaDgii(factura)) return false;
+    const envio = this.normalizarTexto(factura?.estado_envio_dgii);
+    const estado = this.normalizarTexto(factura?.estado_dgii);
+    return envio.includes('ERROR') || estado.includes('NO ENVIADO') || estado.includes('ERROR');
+  }
+
+  esAceptadaDgii(factura: any): boolean {
+    return this.normalizarTexto(factura?.estado_dgii).includes('ACEPT');
+  }
+
+  /** Rechazada, con error o enviada sin estado de aceptacion: se puede marcar aceptada. */
+  puedeMarcarAceptada(factura: any): boolean {
+    if (this.esStatusExcluido(factura) || this.faltaNcf(factura)) return false;
+    if (this.esAceptadaDgii(factura) && !this.esRechazadaDgii(factura)) return false;
+    return this.esRechazadaDgii(factura) || this.esErrorEnvioDgii(factura) || this.esSuccessEnvioDgii(factura);
+  }
+
+  async marcarAceptada(factura: any): Promise<void> {
+    const codigo = String(factura?.fa_codFact || factura?.fa_codfact || '').trim();
+    const encf = String(factura?.fa_ncfFact || factura?.fa_ncffact || '').trim();
+    if (!codigo || this.facturaEnviando) return;
+    const link = String(factura?.qr_link || '').trim();
+    const linkHtml = /^https?:\/\//i.test(link)
+      ? `<p class="mb-2"><a href="${this.escapeHtml(link)}" target="_blank" rel="noopener">Verificar en la DGII <i class="bi bi-box-arrow-up-right"></i></a></p>`
+      : '<p class="mb-2 small text-muted">Verifique en el portal de la DGII (consulta de e-CF) antes de continuar.</p>';
+
+    const resp = await Swal.fire({
+      title: `Marcar factura ${this.escapeHtml(codigo)} como ACEPTADA`,
+      icon: 'warning',
+      html: `
+        <div class="text-start">
+          <p class="mb-1"><b>e-NCF:</b> ${this.escapeHtml(encf)}</p>
+          <p class="mb-1"><b>Estado actual:</b> ${this.escapeHtml(this.estadoDgiiTexto(factura))}</p>
+          <p class="mb-2 text-danger small">Use esta opción solo si confirmó que la DGII aceptó el e-CF. La factura quedará como aceptada y no se volverá a enviar.</p>
+          ${linkHtml}
+        </div>`,
+      input: 'textarea',
+      inputLabel: 'Motivo (obligatorio)',
+      inputPlaceholder: 'Ej.: Verificado en el portal de la DGII como aceptada.',
+      inputAttributes: { maxlength: '500' },
+      showCancelButton: true,
+      confirmButtonText: 'Marcar como aceptada',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#198754',
+      inputValidator: (value) => (!String(value || '').trim() ? 'Debe indicar el motivo.' : null),
+    });
+    if (!resp.isConfirmed) return;
+
+    this.facturaEnviando = codigo;
+    try {
+      await this.facturaDgiiService.marcarAceptadaManual(codigo, String(resp.value || ''));
+      await Swal.fire('Listo', `La factura ${codigo} quedó marcada como ACEPTADA.`, 'success');
+      this.cargarFacturas();
+    } catch (error: any) {
+      console.error('Error marcando factura como aceptada:', error);
+      Swal.fire('Error', String(error?.message || error?.details || 'No se pudo marcar la factura como aceptada.'), 'error');
+    } finally {
+      this.facturaEnviando = '';
+    }
   }
 
   estadoDgiiTexto(factura: any): string {

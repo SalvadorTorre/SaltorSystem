@@ -9,12 +9,12 @@
 
   <ul class="nav nav-tabs oc-tabs">
     <li class="nav-item">
-      <button type="button" class="nav-link" [class.active]="tab === 'nueva'" (click)="tab = 'nueva'">
-        <i class="bi bi-plus-circle me-1"></i>{{ orden.codorden ? 'Orden ' + orden.codorden : 'Nueva orden' }}
+      <button type="button" class="nav-link" [class.active]="tab === 'nueva'" (click)="irNuevaOrden()">
+        <i class="bi bi-plus-circle me-1"></i>Nueva orden
       </button>
     </li>
     <li class="nav-item">
-      <button type="button" class="nav-link" [class.active]="tab === 'consulta'" (click)="tab = 'consulta'">
+      <button type="button" class="nav-link" [class.active]="tab === 'consulta'" (click)="abrirConsulta()">
         <i class="bi bi-search me-1"></i>Consulta orden
       </button>
     </li>
@@ -22,8 +22,16 @@
 
   <!-- ===================== NUEVA / EDITAR ===================== -->
   <div class="oc-card" *ngIf="tab === 'nueva'">
-    <div class="alert alert-secondary py-2" *ngIf="soloLectura">
-      Esta orden está <b>{{ estadoTexto(orden.status) }}</b> y no se puede modificar.
+    <div class="alert alert-secondary py-2 d-flex align-items-center justify-content-between flex-wrap gap-2" *ngIf="soloLectura">
+      <span *ngIf="modoVisualizar">
+        <i class="bi bi-eye me-1"></i>Visualizando la orden <b>{{ orden.codorden }}</b> ({{ estadoTexto(orden.status) }}). Solo consulta.
+      </span>
+      <span *ngIf="!modoVisualizar">
+        Esta orden está <b>{{ estadoTexto(orden.status) }}</b> y no se puede modificar.
+      </span>
+      <button type="button" class="btn btn-sm btn-outline-secondary" (click)="abrirConsulta()">
+        <i class="bi bi-arrow-left me-1"></i>Volver a la consulta
+      </button>
     </div>
 
     <div class="oc-encabezado" (keydown.enter)="onEnter($event)">
@@ -31,17 +39,69 @@
       <div class="oc-fila oc-fila-1">
         <div>
           <label class="form-label">Empresa <span class="text-danger">*</span></label>
-          <select class="form-select" id="ocEmpresa" [(ngModel)]="orden.codempresa" (ngModelChange)="onEmpresaOrden()" [disabled]="destinoBloqueado">
-            <option value="">Seleccione la empresa</option>
-            <option *ngFor="let e of empresas" [value]="e.cod_empre">{{ e.cod_empre }} - {{ e.nom_empre }}</option>
-          </select>
+          <div class="position-relative">
+            <input
+              class="form-control"
+              id="ocEmpresa"
+              data-enter="empresa"
+              autocomplete="off"
+              placeholder="Escriba el nombre de la empresa"
+              [ngModel]="listaEmpresaAbierta ? textoEmpresa : etiquetaEmpresa(orden.codempresa)"
+              (ngModelChange)="onTextoEmpresa($event)"
+              (focus)="abrirListaEmpresa($event)"
+              (click)="abrirListaEmpresa($event)"
+              (blur)="cerrarListaEmpresa()"
+              (keydown)="onTeclaEmpresa($event)"
+              [disabled]="destinoBloqueado"
+            />
+            <div class="oc-dropdown" *ngIf="listaEmpresaAbierta && empresas.length">
+              <button
+                type="button"
+                tabindex="-1"
+                *ngFor="let e of empresas; let i = index"
+                [attr.data-fila]="'empresa-' + i"
+                [class.activo]="i === indiceEmpresa"
+                [class.oc-no-coincide]="!coincideEmpresa(e)"
+                (mouseenter)="indiceEmpresa = i"
+                (mousedown)="$event.preventDefault(); seleccionarEmpresa(e)"
+              >
+                <b>{{ e.cod_empre }}</b> · {{ e.nom_empre }}
+              </button>
+            </div>
+          </div>
         </div>
         <div>
           <label class="form-label">Sucursal <span class="text-danger">*</span></label>
-          <select class="form-select" id="ocSucursal" [(ngModel)]="orden.codsucursal" (ngModelChange)="onSucursalOrden()" [disabled]="destinoBloqueado || !orden.codempresa">
-            <option [ngValue]="null">Seleccione la sucursal</option>
-            <option *ngFor="let s of sucursalesDe(orden.codempresa)" [ngValue]="+s.cod_sucursal">{{ s.cod_sucursal }} - {{ s.nom_sucursal }}</option>
-          </select>
+          <div class="position-relative">
+            <input
+              class="form-control"
+              id="ocSucursal"
+              data-enter="sucursal"
+              autocomplete="off"
+              placeholder="Escriba el nombre de la sucursal"
+              [ngModel]="listaSucursalAbierta ? textoSucursal : etiquetaSucursal(orden.codsucursal)"
+              (ngModelChange)="onTextoSucursal($event)"
+              (focus)="abrirListaSucursal($event)"
+              (click)="abrirListaSucursal($event)"
+              (blur)="cerrarListaSucursal()"
+              (keydown)="onTeclaSucursal($event)"
+              [disabled]="destinoBloqueado || !orden.codempresa"
+            />
+            <div class="oc-dropdown" *ngIf="listaSucursalAbierta && sucursalesDe(orden.codempresa).length">
+              <button
+                type="button"
+                tabindex="-1"
+                *ngFor="let s of sucursalesDe(orden.codempresa); let i = index"
+                [attr.data-fila]="'sucursal-' + i"
+                [class.activo]="i === indiceSucursal"
+                [class.oc-no-coincide]="!coincideSucursal(s)"
+                (mouseenter)="indiceSucursal = i"
+                (mousedown)="$event.preventDefault(); seleccionarSucursal(s)"
+              >
+                <b>{{ s.cod_sucursal }}</b> · {{ s.nom_sucursal }}
+              </button>
+            </div>
+          </div>
         </div>
         <div>
           <label class="form-label">No. orden</label>
@@ -86,12 +146,28 @@
         </div>
         <div>
           <label class="form-label">RNC</label>
-          <input class="form-control" id="ocRnc" [(ngModel)]="orden.rncsuplidor" [disabled]="soloLectura" />
+          <input
+            class="form-control"
+            id="ocRnc"
+            data-enter="rnc"
+            autocomplete="off"
+            [(ngModel)]="orden.rncsuplidor"
+            (blur)="buscarRncSuplidor(false)"
+            [disabled]="soloLectura"
+          />
+          <small class="text-muted" *ngIf="buscandoRnc">Consultando RNC…</small>
         </div>
         <div>
           <label class="form-label">Condición de pago</label>
           <select class="form-select" id="ocCondicion" [(ngModel)]="orden.condicionpago" [disabled]="soloLectura">
             <option *ngFor="let c of condicionesPago" [value]="c">{{ c }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="form-label">Transporte <span class="text-danger">*</span></label>
+          <select class="form-select" id="ocTransporte" [(ngModel)]="orden.transporte" [disabled]="soloLectura">
+            <option value="">Seleccione</option>
+            <option *ngFor="let t of opcionesTransporte" [value]="t.valor">{{ t.texto }}</option>
           </select>
         </div>
         <div>
@@ -201,6 +277,53 @@
       </table>
     </div>
 
+    <!-- Recepcion: entradas de mercancia de la orden -->
+    <div class="oc-recepcion mt-3" *ngIf="recepcion">
+      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+        <h6 class="mb-0 fw-bold"><i class="bi bi-box-seam me-1"></i>Recepción de mercancía</h6>
+        <button type="button" class="btn btn-sm btn-outline-danger" *ngIf="orden.status === 'E'" (click)="cerrarOrden()">
+          <i class="bi bi-lock me-1"></i>Cerrar orden (no llegará el resto)
+        </button>
+      </div>
+      <div class="alert alert-secondary py-1 small mb-2" *ngIf="recepcion.cerrada_manual">
+        Cerrada manualmente por <b>{{ recepcion.cierre_por }}</b> el {{ recepcion.cierre_en | date:'dd/MM/yyyy h:mm a' }}:
+        {{ recepcion.cierre_motivo }}
+      </div>
+      <div class="row g-3">
+        <div class="col-lg-7">
+          <table class="table table-sm table-bordered align-middle mb-0">
+            <thead class="table-light">
+              <tr><th>Código</th><th>Descripción</th><th class="text-end">Pedido</th><th class="text-end">Recibido</th><th class="text-end">Pendiente</th></tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let l of recepcion.lineas" [class.table-success]="pendienteLinea(l) === 0">
+                <td>{{ l.codproducto || '—' }}</td>
+                <td>{{ l.descripcion }}</td>
+                <td class="text-end">{{ l.cantidad | number:'1.0-2' }}</td>
+                <td class="text-end">{{ l.recibido | number:'1.0-2' }}</td>
+                <td class="text-end fw-semibold" [class.text-danger]="pendienteLinea(l) > 0">{{ pendienteLinea(l) | number:'1.0-2' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="col-lg-5">
+          <table class="table table-sm table-bordered align-middle mb-0">
+            <thead class="table-light">
+              <tr><th>Entrada</th><th>Fecha</th><th>Factura suplidor</th><th class="text-end">Valor</th></tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let e of recepcion.entradas">
+                <td>{{ e.me_codentr }}</td>
+                <td>{{ formatearFecha(e.me_fecentr) }}</td>
+                <td>{{ e.me_facsupl || '—' }}</td>
+                <td class="text-end">{{ e.me_valentr | number:'1.2-2' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <div class="oc-footer">
       <div class="oc-totales">
         <div class="total"><span>Total (ITBIS incluido)</span><b>{{ total | currency:'DOP':'symbol':'1.2-2' }}</b></div>
@@ -208,6 +331,9 @@
       <div class="oc-acciones">
         <button type="button" class="btn btn-outline-secondary" (click)="nuevaOrden()">
           <i class="bi bi-file-earmark-plus me-1"></i>Nueva
+        </button>
+        <button type="button" class="btn btn-outline-dark" *ngIf="orden.codorden && esLogistica(orden)" (click)="verHistorialLogistica(orden)">
+          <i class="bi bi-clock-history me-1"></i>Logística
         </button>
         <button type="button" class="btn btn-outline-primary" (click)="imprimir()" [disabled]="!orden.codorden">
           <i class="bi bi-printer me-1"></i>Imprimir
@@ -256,6 +382,7 @@
         <select class="form-select" [(ngModel)]="filtroStatus">
           <option value="">Todos</option>
           <option value="P">Pendiente</option>
+          <option value="E">Recibida parcial</option>
           <option value="R">Recibida</option>
           <option value="A">Anulada</option>
         </select>
@@ -307,9 +434,14 @@
             <td class="text-center"><span [class]="estadoClase(o.status)">{{ estadoTexto(o.status) }}</span></td>
             <td class="text-center"><small>{{ o.estadocxp }}</small></td>
             <td class="text-end text-nowrap">
-              <button type="button" class="btn btn-sm btn-outline-primary me-1" (click)="abrirOrden(o)"
-                [title]="o.status === 'P' ? 'Ver / editar' : 'Ver'">
-                <i class="bi" [class.bi-pencil-square]="o.status === 'P'" [class.bi-eye]="o.status !== 'P'"></i>
+              <button type="button" class="btn btn-sm btn-outline-secondary me-1" (click)="verOrden(o)" title="Visualizar orden">
+                <i class="bi bi-eye"></i>
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-dark me-1" *ngIf="esLogistica(o)" (click)="verHistorialLogistica(o)" title="Historial de logística">
+                <i class="bi bi-clock-history"></i>
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-primary me-1" (click)="abrirOrden(o)" *ngIf="o.status === 'P'" title="Editar orden">
+                <i class="bi bi-pencil-square"></i>
               </button>
               <button type="button" class="btn btn-sm btn-outline-danger" (click)="anular(o)" *ngIf="o.status === 'P'" title="Anular">
                 <i class="bi bi-x-circle"></i>

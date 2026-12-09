@@ -2920,7 +2920,7 @@ export class ServicioFacturacion {
     }
 
     return from((async () => {
-      const columnas = 'fa_codfact,fa_ncffact,fa_rncfact,fa_tiponcf,fa_fecfact,fa_valfact,fa_itbifact,fa_subfact,fa_nomclie,fa_codempr,fa_codsucu,fa_codfpago,fa_fpago,fa_status,fa_pendiente,fa_entrega,fa_envio,estado_dgii,estado_envio_dgii';
+      const columnas = 'fa_codfact,fa_ncffact,fa_rncfact,fa_tiponcf,fa_fecfact,fa_valfact,fa_itbifact,fa_subfact,fa_nomclie,fa_codempr,fa_codsucu,fa_codfpago,fa_fpago,fa_status,fa_pendiente,fa_entrega,fa_envio,estado_dgii,estado_envio_dgii,qr_link';
       const aplicarScope = (consulta: any, fechaDia?: string): any => {
         let scoped = consulta;
         if (empresa) scoped = scoped.eq('fa_codempr', empresa);
@@ -2949,7 +2949,8 @@ export class ServicioFacturacion {
           consulta = consulta.or('fa_ncffact.is.null,fa_ncffact.eq.');
         }
         if (filtro === 'rechazada') {
-          consulta = consulta.or('estado_dgii.ilike.%rechaz%,estado_envio_dgii.ilike.%rechaz%');
+          // Rechazadas, con error de envio o no enviadas (fallo de conexion).
+          consulta = consulta.or('estado_dgii.ilike.%rechaz%,estado_envio_dgii.ilike.%rechaz%,estado_envio_dgii.ilike.%error%,estado_dgii.ilike.%no enviado%');
         }
         return consulta;
       };

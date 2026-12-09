@@ -16,6 +16,13 @@ const routes: Routes = [
         loadChildren: () =>
           import('./pages/orden-compra/orden-compra-modulo').then((m) => m.ModuloOrdenCompra),
       },
+      {
+        path: 'logistica',
+        canActivate: [permissionGuard],
+        data: { accessPath: '/private/compras/logistica' },
+        loadChildren: () =>
+          import('./pages/logistica/logistica-modulo').then((m) => m.ModuloLogistica),
+      },
     ],
   },
 ];

@@ -665,6 +665,18 @@
           <div class="row">
             <div class="col">
               <div
+                *ngIf="ventaInternaNulaEnConsulta"
+                class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2 px-3 py-2"
+                style="border: 3px solid #dc2626; border-radius: 10px; background: #fef2f2;"
+              >
+                <span style="color: #dc2626; font-size: 2.4rem; font-weight: 900; letter-spacing: 0.35rem; line-height: 1;">
+                  NULA
+                </span>
+                <button type="button" class="btn btn-danger" (click)="verDetalleAnulacion()">
+                  <i class="bi bi-clipboard-x me-1"></i>Ver detalle de la anulación
+                </button>
+              </div>
+              <div
                 class="table-responsive"
                 style="height: 370px; overflow-y: auto"
               >

@@ -34,6 +34,7 @@ export class Reporte607Component implements OnInit {
   totalPages = 1;
   facturaReenviando = '';
   facturaEditando = '';
+  facturaMarcando = '';
   exportandoXls = false;
   empresas: any[] = [];
   sucursales: any[] = [];
@@ -641,6 +642,76 @@ export class Reporte607Component implements OnInit {
       estado.includes('error') ||
       estado.includes('success') ||
       estado.includes('aceptado condicional');
+  }
+
+  /** Rechazada, con error, no enviada o "success" sin aceptacion: se puede marcar aceptada. */
+  puedeMarcarAceptada(factura: any): boolean {
+    if (factura?.esNotaCredito) return false;
+    const encf = String(factura?.fa_ncfFact || factura?.fa_ncffact || '').trim();
+    if (!encf) return false;
+    const status = String(factura?.fa_status ?? factura?.faStatus ?? '').trim().toUpperCase();
+    if (['U', 'N'].includes(status)) return false;
+    const dgii = String(factura?.estado_dgii || '').toLowerCase();
+    const envio = String(factura?.estado_envio_dgii || '').toLowerCase();
+    const todo = `${dgii} ${envio}`;
+    const problema =
+      todo.includes('rechaz') ||
+      todo.includes('error') ||
+      todo.includes('no enviado') ||
+      envio.includes('success');
+    if (!problema) return false;
+    // Ya aceptada y sin rechazo/error en el envio: nada que corregir.
+    if (dgii.includes('acept') && !envio.includes('rechaz') && !envio.includes('error')) return false;
+    return true;
+  }
+
+  async marcarAceptada(factura: any): Promise<void> {
+    if (!this.puedeMarcarAceptada(factura) || this.facturaMarcando) return;
+    const codigo = String(factura?.fa_codFact || factura?.fa_codfact || '').trim();
+    const encf = String(factura?.fa_ncfFact || factura?.fa_ncffact || '').trim();
+    if (!codigo) return;
+    const link = String(factura?.qr_link || '').trim();
+    const linkHtml = /^https?:\/\//i.test(link)
+      ? `<p class="mb-2"><a href="${this.escapeHtml(link)}" target="_blank" rel="noopener">Verificar en la DGII <i class="bi bi-box-arrow-up-right"></i></a></p>`
+      : '<p class="mb-2 small text-muted">Verifique en el portal de la DGII (consulta de e-CF) antes de continuar.</p>';
+
+    const resp = await Swal.fire({
+      title: `Marcar factura ${this.escapeHtml(codigo)} como ACEPTADA`,
+      icon: 'warning',
+      html: `
+        <div class="text-start">
+          <p class="mb-1"><b>e-NCF:</b> ${this.escapeHtml(encf)}</p>
+          <p class="mb-1"><b>Estado actual:</b> ${this.escapeHtml(this.estadoTexto(factura))}</p>
+          <p class="mb-2 text-danger small">Use esta opción solo si confirmó que la DGII aceptó el e-CF. La factura quedará como aceptada y no se volverá a enviar.</p>
+          ${linkHtml}
+        </div>`,
+      input: 'textarea',
+      inputLabel: 'Motivo (obligatorio)',
+      inputPlaceholder: 'Ej.: Verificado en el portal de la DGII como aceptada.',
+      inputAttributes: { maxlength: '500' },
+      showCancelButton: true,
+      confirmButtonText: 'Marcar como aceptada',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#198754',
+      reverseButtons: true,
+      inputValidator: (value) => (!String(value || '').trim() ? 'Debe indicar el motivo.' : null),
+    });
+    if (!resp.isConfirmed) return;
+
+    this.facturaMarcando = codigo;
+    try {
+      await this.facturaDgiiService.marcarAceptadaManual(codigo, String(resp.value || ''));
+      factura.estado_dgii = 'Aceptado';
+      factura.estado_envio_dgii = 'ACEPTADO';
+      factura.fa_status = 'F';
+      await Swal.fire('Listo', `La factura ${codigo} quedó marcada como ACEPTADA.`, 'success');
+      this.cargarReporte();
+    } catch (error: any) {
+      console.error('[Reporte607Component] Error marcando factura como aceptada', error);
+      Swal.fire('Error', String(error?.message || error?.details || 'No se pudo marcar la factura como aceptada.'), 'error');
+    } finally {
+      this.facturaMarcando = '';
+    }
   }
 
   tipoComprobanteTexto(factura: any): string {

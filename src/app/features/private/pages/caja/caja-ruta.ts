@@ -47,6 +47,13 @@ const routes: Routes = [
           loadChildren: () => import('./pages/cuadecaja-page/cuadrecaja-modulo').then(m => m.ModuloCuadreCaja)
         },
         {
+          // Sumadora del cajero: la ven quienes tienen acceso a Cuadre de caja.
+          path:"sumadora",
+          canActivate: [permissionGuard],
+          data: { accessPath: '/private/caja/cuadrecaja' },
+          loadChildren: () => import('./pages/sumadora-page/sumadora-modulo').then(m => m.ModuloSumadora)
+        },
+        {
           path:"reciboingreso",
           canActivate: [permissionGuard],
           data: { accessPath: '/private/caja/reciboingreso' },

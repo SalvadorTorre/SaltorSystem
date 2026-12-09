@@ -197,6 +197,15 @@
                     ></span>
                     <i *ngIf="facturaEnviando !== f.fa_codFact" class="bi bi-send"></i>
                   </button>
+                  <button
+                    *ngIf="puedeMarcarAceptada(f)"
+                    class="btn btn-outline-primary"
+                    [disabled]="!!facturaEnviando"
+                    (click)="marcarAceptada(f)"
+                    title="Marcar como aceptada (la DGII sí la aceptó)"
+                  >
+                    <i class="bi bi-check2-circle"></i>
+                  </button>
                   <button class="btn btn-outline-secondary" (click)="verXml(f)" title="Ver XML">
                     <i class="bi bi-file-earmark-code"></i>
                   </button>

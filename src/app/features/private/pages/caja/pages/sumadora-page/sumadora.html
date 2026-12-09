@@ -1,0 +1,72 @@
+<div class="sumadora-page">
+  <div class="sumadora-card">
+    <div class="sumadora-head">
+      <h2><i class="bi bi-calculator me-2"></i>Sumadora</h2>
+      <small>Escriba el monto y pulse <b>+</b> <b>-</b> <b>*</b> <b>/</b> (Enter suma). <b>=</b> totaliza, imprime y limpia. Supr borra la última línea.</small>
+    </div>
+
+    <div class="sumadora-grid">
+      <!-- Cinta -->
+      <div class="cinta">
+        <div class="cinta-lineas" #cintaScroll>
+          <div class="cinta-vacia" *ngIf="!cinta.length">Sin operaciones</div>
+          <div class="cinta-linea" *ngFor="let l of lineasVista; let i = index" [class.cinta-pendiente]="l.pendiente">
+            <span class="cinta-num">{{ i + 1 }}</span>
+            <span class="cinta-op" [class.resta]="l.op === '-'">{{ l.op }}</span>
+            <span class="cinta-valor" [class.resta]="l.op === '-'">
+              <span class="cinta-detalle" *ngIf="l.resultado !== null">{{ l.detalle }} =</span>
+              <span *ngIf="l.resultado !== null">{{ dinero(l.resultado) }}</span>
+              <span *ngIf="l.resultado === null">{{ l.detalle }}</span>
+            </span>
+          </div>
+        </div>
+        <div class="cinta-total">
+          <span>TOTAL</span>
+          <strong [class.resta]="esNegativo(total)">{{ dinero(total) }}</strong>
+        </div>
+      </div>
+
+      <!-- Entrada y teclado -->
+      <div class="teclado">
+        <div class="pendiente" *ngIf="pendiente">
+          {{ dinero(pendiente.valor) }} {{ simbolo(pendiente.operacion) }} … escriba el segundo número y pulse Enter (+) o −
+        </div>
+        <input
+          #entrada
+          class="entrada"
+          type="text"
+          inputmode="decimal"
+          autocomplete="off"
+          [(ngModel)]="valor"
+          (ngModelChange)="onInput()"
+          (keydown)="onKeydown($event)"
+          placeholder="0.00"
+        />
+        <div class="teclas">
+          <div class="numeros">
+            <button type="button" *ngFor="let t of teclas" (click)="tecla(t)">{{ t }}</button>
+          </div>
+          <div class="operaciones">
+            <button type="button" class="op" (click)="operar('/')">÷</button>
+            <button type="button" class="op" (click)="operar('*')">×</button>
+            <button type="button" class="op" (click)="operar('-')">−</button>
+            <button type="button" class="op suma" (click)="operar('+')">+</button>
+            <button type="button" class="op igual" (click)="totalizar()" title="Totalizar, imprimir y limpiar">=</button>
+          </div>
+        </div>
+        <div class="acciones">
+          <button type="button" class="btn btn-outline-secondary" (click)="borrarUltima()" [disabled]="!cinta.length">
+            <i class="bi bi-arrow-counterclockwise me-1"></i>Borrar última
+          </button>
+          <button type="button" class="btn btn-outline-danger" (click)="limpiar()">
+            <i class="bi bi-trash3 me-1"></i>Limpiar
+          </button>
+          <button type="button" class="btn btn-primary" (click)="imprimir()" [disabled]="!cinta.length">
+            <i class="bi bi-printer me-1"></i>Imprimir
+          </button>
+        </div>
+        <small class="nota">La cinta se guarda en este equipo hasta que la limpie.</small>
+      </div>
+    </div>
+  </div>
+</div>

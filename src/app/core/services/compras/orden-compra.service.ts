@@ -23,12 +23,14 @@ export interface OrdenCompra {
   nomsuplidor: string;
   rncsuplidor?: string | null;
   condicionpago?: string | null;
+  transporte?: string | null;
   observacion?: string | null;
   codempresa?: string | null;
   codsucursal?: number | null;
   status?: string;
   estadocxp?: string;
   codusuario?: number | null;
+  created_at?: string | null;
 }
 
 /** Compras > Orden de compra (tablas ordencompra y ordendetalle). */
@@ -122,6 +124,44 @@ export class ServicioOrdenCompra {
       if (error) throw this.error(error);
       return (data || []) as OrdenCompra[];
     })());
+  }
+
+  /** Pedido vs recibido por producto y entradas de mercancia de la orden. */
+  async recepcion(codorden: string): Promise<any | null> {
+    const { data, error } = await this.db.rpc('recepcion_orden_compra', { p_codorden: codorden });
+    if (error) {
+      if (String(error?.code || '') === 'PGRST202') return null; // migracion pendiente
+      throw this.error(error);
+    }
+    return data || null;
+  }
+
+  /** Cierra una orden recibida parcialmente (el suplidor no enviara el resto). */
+  async cerrar(codorden: string, motivo: string): Promise<any> {
+    const { data, error } = await this.db.rpc('cerrar_orden_compra', {
+      p_codorden: codorden,
+      p_motivo: String(motivo || '').trim(),
+    });
+    if (error) {
+      if (String(error?.code || '') === 'PGRST202') {
+        throw new Error('Falta ejecutar la migración 20261202110000_orden_compra_recepcion_parcial.sql.');
+      }
+      throw this.error(error);
+    }
+    return data;
+  }
+
+  /** Datos del suplidor (direccion y telefono) para el ticket de la orden. */
+  async obtenerSuplidor(codsuplidor: any): Promise<any | null> {
+    const cod = Number(codsuplidor);
+    if (!cod) return null;
+    const { data, error } = await this.db
+      .from('suplidor')
+      .select('su_codsupl,su_nomsupl,su_rncsupl,su_dirsupl,su_telsupl')
+      .eq('su_codsupl', cod)
+      .maybeSingle();
+    if (error) return null;
+    return data || null;
   }
 
   obtener(codorden: string): Observable<{ orden: OrdenCompra; detalles: OrdenCompraDetalle[] } | null> {

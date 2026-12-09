@@ -495,20 +495,31 @@ export class ServicioVentainterna {
     })()).pipe(map((res: any) => res));
   }
 
-  eliminarVentainterna(fa_codFact: string): Observable<any> {
+  eliminarVentainterna(fa_codFact: string, causa: string = ''): Observable<any> {
     if (!this.useSupabase) {
       return this.http.PatchRequest(`/ventainterna-anular/${fa_codFact}`, {});
     }
     const codigo = String(fa_codFact || "").trim();
+    const usuario = String(
+      localStorage.getItem("nombreusuario") || localStorage.getItem("username") || localStorage.getItem("usuario") || "",
+    ).trim();
     return from((async () => {
-      const { data, error } = await this.db
-        .from("ventainterna")
-        .update({ fa_status: "N", fa_nomclie: " **** NULA ****", fa_valfact: 0 })
-        .eq("fa_codfact", codigo)
-        .select("*")
-        .maybeSingle();
-      if (error) this.throwStep("Anular ventainterna", error);
-      return { status: "success", code: 200, data: data ? this.mapHeaderDbToUi(data) : null };
+      // Todo en la BD en una transaccion: guarda el historial del detalle y el
+      // usuario, devuelve el inventario, borra el detalle y anula la venta.
+      const { data, error } = await this.db.rpc("eliminar_venta_interna", {
+        p_codfact: codigo,
+        p_usuario: usuario || null,
+        p_causa: String(causa || '').trim() || null,
+      });
+      if (error) {
+        if (String(error?.code || "") === "PGRST202") {
+          throw new Error(
+            "Falta ejecutar la migracion 20261130120000_venta_interna_causa_anulacion.sql para eliminar ventas internas.",
+          );
+        }
+        this.throwStep("Eliminar ventainterna", error);
+      }
+      return { status: "success", code: 200, data };
     })()).pipe(map((res: any) => res));
   }
 
